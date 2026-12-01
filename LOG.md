@@ -121,3 +121,22 @@ Screenshot: `screens/p0-devopts.png`
 - **Full unroot / return to stock:** Odin with `stock-fallback/` BL + AP + CSC.
 
 ## Phase 1 COMPLETE: rooted.
+
+---
+
+## 2026-12-02 — Phase 2: Debloat & tune (user approved lists A+B+C; optional items kept)
+- Baseline: `packages-enabled-baseline.txt` (362 enabled packages before).
+- `pm uninstall --user 0` for 43 packages in `debloat/remove.txt`: **42 removed**, results in `debloat/result-*.txt`.
+  - `com.samsung.android.fmm` (Find My Mobile) refuses both uninstall and disable; left as is (harmless with no Samsung account).
+  - Kept: Samsung Internet, Google app, Galaxy Store, YouTube, Chrome, Spotify, keyboard, launcher, Play Services, Wi-Fi.
+  - **Undo:** `debloat/restore.sh` (all) or `debloat/restore.sh <pkg>`. It uses `cmd package install-existing`.
+- Enabled packages: 362 → 320. Free RAM ~1.1 GB.
+- Settings (all `settings put global`):
+  | key | new | undo |
+  |---|---|---|
+  | private_dns_mode / private_dns_specifier | hostname / dns.adguard-dns.com | `opportunistic` / delete |
+  | window/transition/animator scales | 0.5 | 1.0 |
+  | protect_battery | 1 (80% cap, threshold 80, verified `mProtectBatteryMode: 1`) | 0 |
+  | stay_on_while_plugged_in | 7 | 0 |
+- Display: already 90 Hz (refresh_rate_mode=1, 60–90 adaptive). Unchanged.
+- Note: the Wi-Fi IP changed to **192.168.1.112** after the reset (randomised MAC). It needs to be fixed for HA (Phase 3).

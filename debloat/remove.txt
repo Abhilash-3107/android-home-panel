@@ -1,0 +1,46 @@
+# A. Apps not needed on a panel
+com.microsoft.office.officehubrow
+com.microsoft.office.outlook
+com.microsoft.skydrive
+com.microsoft.appmanager
+com.google.android.apps.docs
+com.google.android.apps.photos
+com.google.android.videos
+com.google.android.apps.youtube.music
+com.google.android.gm
+com.google.android.apps.maps
+com.google.android.apps.tachyon
+com.google.android.apps.messaging
+com.samsung.android.app.notes
+com.sec.android.app.voicenote
+com.samsung.android.galaxycontinuity
+com.samsung.android.galaxy
+# B. Samsung extras
+com.samsung.android.app.spage
+com.samsung.android.voc
+com.samsung.android.game.gamehome
+com.sec.android.app.kidshome
+com.samsung.android.kidsinstaller
+com.samsung.android.app.parentalcare
+com.samsung.knox.securefolder
+com.samsung.android.fmm
+com.sec.android.easyMover
+com.sec.android.easyMover.Agent
+com.samsung.android.app.dressroom
+com.samsung.android.app.clipboardedge
+com.samsung.android.app.taskedge
+com.samsung.android.dynamiclock
+com.samsung.android.widget.pictureframe
+com.samsung.android.app.watchmanagerstub
+# C. Ads / telemetry / customisation
+com.samsung.android.rubin.app
+com.sec.android.diagmonagent
+com.samsung.android.dqagent
+com.samsung.android.da.daagent
+com.samsung.android.mapsagent
+com.samsung.android.smartsuggestions
+com.samsung.storyservice
+com.samsung.android.service.peoplestripe
+com.samsung.android.visual.cloudcore
+com.samsung.sait.sohservice
+com.samsung.android.forest
