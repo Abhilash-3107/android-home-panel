@@ -55,6 +55,12 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 - **Idle face:** after N s (set in Settings: 1/2/5 min or off) the "Flow" face shows, a full-screen clock over slow colour fields with no glass on top. Tap to wake.
 - **Night dim** (Settings, default on, 23:00–06:00) puts a 30 % black veil over the page and lowers the Flow face to 42 %.
 
+## 7. Battery (Phase 4d)
+- **Show battery only when it matters:** "NN% + glyph" beside the date (and on the idle face) only while on battery. Never shown on power, so there's no nagging at the 80 % "Protect battery" cap. Glyph colours as iOS: white, **yellow in Low Power**, green + bolt when connected.
+- **Low Battery is an alert, not a sheet** (HIG Alerts: brief title, one-sentence message, a single "OK", not dismissed by tapping outside). Show one per threshold crossing (20/10/5 %), re-armed by connecting power. It wakes the idle face, and connecting power dismisses it.
+- **Plug-in feedback is a transient Dynamic Island-style capsule** (top centre, black, ~3 s, `--spring-bouncy`). It's never modal.
+- **Low Power** (on battery ≤ 20 %) cuts what costs power on an LCD: the backlight (capped by HA), the idle face's continuous animation (paused), and the idle delay (≤ 60 s).
+
 ## Sources
 - HIG Motion: https://developer.apple.com/design/human-interface-guidelines/motion
 - HIG Materials (Liquid Glass, regular/clear, dimming layer 35 %): https://developer.apple.com/design/human-interface-guidelines/materials
@@ -64,6 +70,7 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 - HIG Typography: https://developer.apple.com/design/human-interface-guidelines/typography
 - HIG Color: https://developer.apple.com/design/human-interface-guidelines/color
 - HIG Toggles: https://developer.apple.com/design/human-interface-guidelines/toggles
+- HIG Alerts (title + short message, OK for acknowledgement, use sparingly): https://developer.apple.com/design/human-interface-guidelines/alerts
 - HIG Sliders (volume view includes the output-device control): https://developer.apple.com/design/human-interface-guidelines/sliders
 - Designing for iPadOS (viewing distance sets size/density, minimise modals): https://developer.apple.com/design/human-interface-guidelines/designing-for-ipados
 - WWDC23 *Animate with springs* (duration + bounce, perceptual duration, velocity, bounce ≤ 0.4): https://developer.apple.com/videos/play/wwdc2023/10158/

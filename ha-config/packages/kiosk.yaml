@@ -9,6 +9,9 @@
 #               off      -> watchdog paused (owner maintenance: use Android freely)
 #
 # Backlight schedule (edit the variables below): 06:00 auto | 21:30 evening % | 23:00 night %.
+# Low Power (Phase 4d, packages/battery.yaml): while binary_sensor.panel_low_power is on (on battery,
+# <= 20 %), the *scheduled* level is capped at low_power_pct (auto -> low_power_pct). A manual
+# override (Auto/Bright/Dim in the panel's Settings) is respected as-is. Restored when power returns.
 # Automations also run at HA start, so the files are correct again after every reboot.
 
 input_select:
@@ -52,6 +55,9 @@ automation:
         at: "23:00:00"
       - trigger: state
         entity_id: input_select.panel_backlight_override
+      - trigger: state
+        entity_id: binary_sensor.panel_low_power
+        to: ["on", "off"]
       # hourly safety net (cheap: the bridge ignores unchanged values)
       - trigger: time_pattern
         minutes: "7"
@@ -59,17 +65,22 @@ automation:
       evening_pct: 35
       night_pct: 6
       bright_pct: 80
+      low_power_pct: 35
       now_t: "{{ now().strftime('%H:%M') }}"
       scheduled: >-
         {% if now_t >= '23:00' or now_t < '06:00' %}{{ night_pct }}
         {% elif now_t >= '21:30' %}{{ evening_pct }}
         {% else %}auto{% endif %}
       override: "{{ states('input_select.panel_backlight_override') }}"
+      low_power: "{{ is_state('binary_sensor.panel_low_power', 'on') }}"
       level: >-
+        {% set s = scheduled | trim %}
         {% if override == 'Auto' %}auto
         {% elif override == 'Bright' %}{{ bright_pct }}
         {% elif override == 'Dim' %}{{ night_pct }}
-        {% else %}{{ scheduled | trim }}{% endif %}
+        {% elif low_power and s == 'auto' %}{{ low_power_pct }}
+        {% elif low_power %}{{ [s | int(low_power_pct), low_power_pct] | min }}
+        {% else %}{{ s }}{% endif %}
     actions:
       - action: shell_command.panel_bridge_write
         data:

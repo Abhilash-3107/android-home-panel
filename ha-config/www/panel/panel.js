@@ -7,12 +7,16 @@
  *  custom:panel-lights-card    "Lights ›" section (opens Lights sheet with scenes) + lamp tiles (tap = toggle, hold = controls)
  *  custom:panel-ambient-card   invisible; idle "Flow" face, pixel shift
  *
+ * Battery (Phase 4d): status glyph + % beside the date while on battery, Apple-style "Low Battery" alert at 20/10/5 %
+ * (one per crossing, re-armed by connecting power; wakes the idle face), Dynamic Island-style charging pill on plug-in,
+ * Low Power (on battery ≤ 20 %: shorter idle delay, still + dimmed idle face; backlight capped by packages/kiosk.yaml).
+ *
  * One body-level sheet (form sheet over a dimmed page) with in-sheet navigation: lights › lamp, settings, play-on.
  * Night: the backlight is dimmed by packages/kiosk.yaml (Phase 4c); the idle face additionally softens at night.
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "3.1.0";
+const PANEL_VERSION = "3.2.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -258,7 +262,7 @@ function lampTile({ entity, name, icon }, { flat = false, more = false, bar = fa
 /* ---------- global hass + night veil + pixel shift ---------- */
 const Panel = {
   hass: null,
-  setHass(hs) { if (hs === this.hass) return; this.hass = hs; Sheet.sync(); },
+  setHass(hs) { if (hs === this.hass) return; this.hass = hs; Sheet.sync(); Battery.sync(hs); },
 };
 const Veil = { // burn-in pixel shift + night window (backlight itself is dimmed by packages/kiosk.yaml)
   on: false,
@@ -602,6 +606,166 @@ const Sheet = {
   sync() { if (this.isOpen && Panel.hass) this.stack.forEach((p) => p.sync(Panel.hass)); },
 };
 
+
+/* ---------- battery (Phase 4d): glyph, low-battery alert, charging pill, Low Power ---------- */
+// Entities come from packages/battery.yaml. Override per dashboard with `battery:` on the ambient card.
+// thresholds: one alert each time the level crosses one of these on battery; connecting power re-arms them.
+// The first threshold should match LOW_POWER in packages/battery.yaml (binary_sensor.panel_low_power).
+const BATT = { level: "sensor.panel_battery", low: "binary_sensor.panel_low_power", thresholds: [20, 10, 5], critical: 5, lowPowerIdle: 60 };
+const BOLT = '<svg viewBox="0 0 10 16" aria-hidden="true"><path d="M6.2 0 0 9.1h4.1L3.3 16l6.7-9.6H5.8z"/></svg>';
+const battGlyph = () => `<span class="bat" role="img"><span class="bb"><span class="bl"></span>${BOLT}</span><span class="bn"></span></span>`;
+const BATT_CSS = `
+  .bat { display:inline-flex; align-items:center; gap:.07em; --bf: currentColor; line-height:0; flex-shrink:0; }
+  .bat .bb { position:relative; width:2.15em; height:1.02em; }
+  .bat .bb::before { content:""; position:absolute; inset:0; border-radius:.33em; border:.085em solid currentColor; opacity:.42; }
+  .bat .bl { position:absolute; left:.16em; top:.16em; bottom:.16em; width: calc((100% - .32em) * var(--lv, 1)); min-width:.12em; border-radius:.19em;
+             background: var(--bf); transition: background-color .4s var(--ease-out); }
+  .bat .bn { width:.11em; height:.36em; border-radius: 0 .12em .12em 0; background: currentColor; opacity:.42; }
+  .bat svg { position:absolute; inset:0; margin:auto; height:.84em; fill:#fff; stroke: rgba(0,0,0,.55); stroke-width: 1.4px; paint-order: stroke; display:none; }
+  .bat.chg svg { display:block; }
+  .bat.chg { --bf: #30d158; } .bat.lp { --bf: #ffd60a; } .bat.red { --bf: #ff453a; }
+`;
+function paintBatt(el, b) { // el = .bat
+  if (!el || !b?.ok) return;
+  el.style.setProperty("--lv", String(clamp(b.level, 0, 100) / 100));
+  el.classList.toggle("chg", b.power);
+  el.classList.toggle("lp", !b.power && b.low);                                  // Low Power: yellow (iOS)
+  el.classList.toggle("red", !b.power && !b.low && b.level <= BATT.thresholds[0]);
+  el.setAttribute("aria-label", `Battery ${b.level}%${b.power ? ", connected" : ""}`);
+}
+
+const Battery = {
+  s: { ok: false }, lastPower: null, listeners: new Set(),
+  cfg() { return { ...BATT, ...(Ambient.cfg?.battery || {}) }; },
+  read(h) {
+    const c = this.cfg(), st = h.states[c.level], lv = parseFloat(st?.state);
+    if (!st || isNaN(lv)) return { ok: false };
+    const a = st.attributes, power = !!a.plugged && a.plugged !== "none", low = h.states[c.low];
+    return { ok: true, level: Math.round(lv), power, charging: a.status === "charging", full: a.status === "full", holding: !!a.protect_holding,
+      low: !power && (low ? low.state === "on" : Math.round(lv) <= c.thresholds[0]) };
+  },
+  sync(h) {
+    const b = this.read(h), p = this.s;
+    this.s = b;
+    if (b.ok) {
+      if (b.power) {
+        if (this.lastPower === false) { Alert.dismiss("battery"); Island.charging(b); } // plugged in: confirm, clear the alert
+        this.rearm();
+      } else this.check(b);
+      this.lastPower = b.power;
+    }
+    if (b.ok !== p.ok || b.level !== p.level || b.power !== p.power || b.low !== p.low || b.charging !== p.charging || b.holding !== p.holding)
+      this.listeners.forEach((l) => l(b, p));
+  },
+  alerted() { try { return JSON.parse(localStorage.getItem("panel.battAlerted") || "[]"); } catch (_) { return this._mem || []; } },
+  save(v) { this._mem = v; try { localStorage.setItem("panel.battAlerted", JSON.stringify(v)); } catch (_) {} },
+  rearm() { if (this.alerted().length) this.save([]); },
+  check(b) { // one alert per threshold crossing (a reload or a sensor blip does not repeat it)
+    const c = this.cfg(), done = this.alerted(), hit = c.thresholds.filter((t) => b.level <= t && !done.includes(t));
+    if (!hit.length) return;
+    this.save([...done, ...hit]);
+    const crit = b.level <= c.critical;
+    Alert.show({ key: "battery", batt: b, title: "Low Battery",
+      body: crit ? `${b.level}% battery remaining.\nThe panel will turn off soon unless it’s connected to power.`
+                 : `${b.level}% battery remaining.\nConnect the panel to power.`,
+      foot: b.low ? "Low Power is on: the screen is dimmer until the panel is charging." : "" });
+  },
+};
+
+/* Apple-style alert (HIG Alerts): centred, material, title + short message, one "OK". Not dismissed by tapping outside.
+   Sits above the idle face and wakes it. */
+const Alert = {
+  el: null, root: null, key: null,
+  get isOpen() { return !!this.el?.classList.contains("on"); },
+  ensure() {
+    if (this.el) return;
+    this.el = document.createElement("panel-alert-host");
+    document.body.appendChild(this.el);
+    this.root = this.el.attachShadow({ mode: "open" });
+    this.root.innerHTML = `<style>
+      :host { position:fixed; inset:0; z-index: 14; pointer-events:none; display:flex; align-items:center; justify-content:center; visibility:hidden;
+              font-family: var(--panel-font, Inter, system-ui, sans-serif); -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1, "cv11" 1;
+              color: var(--panel-sheet-fg, #fff); transition: visibility 0s .3s; }
+      :host(.on) { pointer-events:auto; visibility:visible; transition: none; }
+      ${BASE}${BATT_CSS}
+      .dim { position:absolute; inset:0; background: rgba(0,0,0,.35); opacity:0; transition: opacity .3s var(--ease-out); }
+      :host(.on) .dim { opacity:1; }
+      .al { position:relative; width: 420px; max-width: calc(100vw - 48px); box-sizing:border-box; padding: 30px 26px 22px; border-radius: 34px; text-align:center;
+            background: var(--panel-sheet-bg, rgba(30,30,34,.74)); backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 30px 80px rgba(0,0,0,.35);
+            opacity:0; transform: scale(1.12); transition: transform .2s var(--ease-out), opacity .2s var(--ease-out); }
+      :host(.on) .al { opacity:1; transform:none; transition: transform var(--dur-sheet) var(--spring-sheet), opacity .2s var(--ease-out); }
+      :host(.out) .al { transform: scale(.96); }
+      .bat { font-size: 30px; margin: 0 0 16px; }
+      .bat:not(.chg):not(.lp) { --bf: #ff453a; }
+      h2 { margin:0; font-size: 23px; font-weight: 600; letter-spacing: -.3px; }
+      p { margin: 8px 6px 0; font-size: 17px; font-weight: 500; line-height: 1.38; white-space: pre-line; text-wrap: balance; color: var(--panel-sheet-fg-2, rgba(235,235,245,.6)); }
+      p.ft { font-size: 14px; margin-top: 12px; color: var(--panel-sheet-fg-3, rgba(235,235,245,.3)); }
+      p:empty { display:none; }
+      .ok { display:block; margin-top: 24px; width:100%; height: 56px; border-radius: 28px; text-align:center; font-size: 18px; font-weight: 600;
+            background: var(--panel-sheet-fill, rgba(118,118,128,.24)); }
+      @media (prefers-reduced-motion: reduce) { .al, :host(.on) .al { transform:none; transition: opacity .25s ease; } }
+    </style><div class="dim"></div>
+    <div class="al" role="alertdialog" aria-modal="true" aria-labelledby="t" aria-describedby="b">
+      ${battGlyph()}<h2 id="t"></h2><p id="b"></p><p class="ft"></p><button class="ok press">OK</button></div>`;
+    this.root.querySelector(".ok").addEventListener("click", () => { haptic(); this.dismiss(); });
+    addEventListener("keydown", (e) => { if (this.isOpen && (e.key === "Escape" || e.key === "Enter")) this.dismiss(); });
+  },
+  show({ key, title, body, foot, batt }) {
+    this.ensure();
+    const $ = (s) => this.root.querySelector(s);
+    this.key = key; $("h2").textContent = title; $("#b").textContent = body; $(".ft").textContent = foot || "";
+    $(".bat").style.display = batt ? "" : "none"; paintBatt($(".bat"), batt);
+    if (Ambient.shown) Ambient.hide(); // wake the idle face: the alert must be seen
+    if (this.isOpen) return;
+    clearTimeout(this._t); this.el.classList.remove("out");
+    this.el.getBoundingClientRect();
+    requestAnimationFrame(() => this.el.classList.add("on"));
+  },
+  dismiss(key) {
+    if (!this.isOpen || (key && key !== this.key)) return;
+    this.el.classList.add("out"); this.el.classList.remove("on");
+    this._t = setTimeout(() => this.el.classList.remove("out"), 300);
+    Ambient.kick();
+  },
+};
+
+/* Charging confirmation: a Dynamic Island-style black capsule that springs open at the top centre, holds ~3 s, and closes. */
+const Island = {
+  el: null, root: null, t: null,
+  ensure() {
+    if (this.el) return;
+    this.el = document.createElement("panel-island-host");
+    document.body.appendChild(this.el);
+    this.root = this.el.attachShadow({ mode: "open" });
+    this.root.innerHTML = `<style>
+      :host { position:fixed; left:0; right:0; top: 16px; z-index: 15; display:flex; justify-content:center; pointer-events:none;
+              font-family: var(--panel-font, Inter, system-ui, sans-serif); -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1, "cv11" 1; }
+      ${BATT_CSS}
+      .isl { height: 58px; min-width: 320px; box-sizing:border-box; padding: 0 22px 0 26px; border-radius: 29px; background:#000; color:#fff;
+             display:flex; align-items:center; justify-content:space-between; gap: 32px; box-shadow: 0 14px 36px rgba(0,0,0,.32);
+             opacity:0; transform: scale(.38, .62); transition: transform var(--dur-smooth) var(--spring-smooth), opacity .22s var(--ease-out) .12s; }
+      :host(.on) .isl { opacity:1; transform:none; transition: transform var(--dur-bouncy) var(--spring-bouncy), opacity .14s var(--ease-out); }
+      .isl > * { opacity:0; transition: opacity .15s var(--ease-out); }
+      :host(.on) .isl > * { opacity:1; transition: opacity .3s var(--ease-out) .14s; }
+      .lb { font-size: 19px; font-weight: 600; letter-spacing: -.2px; white-space:nowrap; }
+      .rt { display:flex; align-items:center; gap: 10px; font-size: 19px; font-weight: 600; color: #30d158; }
+      .bat { font-size: 17px; color:#fff; }
+      @media (prefers-reduced-motion: reduce) { .isl, :host(.on) .isl { transform:none; transition: opacity .3s ease; } }
+    </style><div class="isl" role="status" aria-live="polite"><span class="lb"></span><span class="rt"><span class="pc"></span>${battGlyph()}</span></div>`;
+  },
+  charging(b) {
+    this.ensure();
+    const $ = (s) => this.root.querySelector(s);
+    $(".lb").textContent = b.charging ? "Charging" : b.holding ? "Charging On Hold" : b.full ? "Charged" : "Connected";
+    $(".pc").textContent = `${b.level}%`; paintBatt($(".bat"), b);
+    clearTimeout(this.t);
+    this.el.classList.remove("on"); this.el.getBoundingClientRect();
+    requestAnimationFrame(() => this.el.classList.add("on"));
+    this.t = setTimeout(() => this.el.classList.remove("on"), 3400);
+  },
+};
+
 /* ---------- card base ---------- */
 class PanelBase extends HTMLElement {
   setConfig(c) { this._config = { ...c }; this.style.setProperty("--panel-delay", `${c.delay ?? 0}ms`); if (this._built) { this._built = false; this._root.innerHTML = ""; } this._try(); }
@@ -634,6 +798,12 @@ class PanelHeroCard extends PanelBase {
       .top { display:flex; align-items:center; justify-content:space-between; height: 48px; }
       .date { font-size: 24px; font-weight: 600; letter-spacing: -.4px; }
       .opt { width: 48px; height: 48px; border-radius: 24px; display:flex; align-items:center; justify-content:center; opacity: .5; }
+      .rt { display:flex; align-items:center; gap: 10px; }
+      .bst { display:flex; align-items:center; gap: 8px; font-size: 18px; font-weight: 600; opacity:0; transform: scale(.88); transform-origin: 100% 50%;
+             transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
+      .bst.on { opacity: .92; transform:none; }
+      .bst .bat { font-size: 16px; }
+      ${BATT_CSS}
       .opt ha-icon { --mdc-icon-size: 26px; }
       .time { font-size: 228px; font-weight: 200; letter-spacing: -11px; line-height: .9; margin: 10px 0 0 -8px; user-select:none; -webkit-user-select:none;
               text-shadow: 0 4px 24px rgba(0,0,0,.10); display:flex; }
@@ -648,7 +818,8 @@ class PanelHeroCard extends PanelBase {
       .wd .muted { font-weight: 500; font-size: 17px; }
     </style>
     <div class="wrap">
-      <div class="top"><div class="date"></div><button class="opt press" aria-label="Settings"><ha-icon icon="mdi:dots-horizontal-circle-outline"></ha-icon></button></div>
+      <div class="top"><div class="date"></div><div class="rt"><div class="bst" aria-hidden="true"><span class="pc"></span>${battGlyph()}</div>
+        <button class="opt press" aria-label="Settings"><ha-icon icon="mdi:dots-horizontal-circle-outline"></ha-icon></button></div></div>
       <div class="time" role="timer"><span class="hh"></span><span class="colon">:</span><span class="mm"></span></div>
       <div class="wx"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
     </div>`;
@@ -660,6 +831,13 @@ class PanelHeroCard extends PanelBase {
     if (w) this._ud = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._update(); });
     this._clock(true);
   }
+  _batt() { // battery status beside the date: only while on battery (hidden when connected or unknown)
+    const b = Battery.s, el = this._root.querySelector(".bst"), on = b.ok && !b.power;
+    el.classList.toggle("on", on); el.setAttribute("aria-hidden", String(!on));
+    if (!b.ok) return;
+    const t = `${b.level}%`; if (el.querySelector(".pc").textContent !== t) el.querySelector(".pc").textContent = t;
+    paintBatt(el.querySelector(".bat"), b);
+  }
   _clock(force) {
     const now = new Date(), $ = (s) => this._root.querySelector(s);
     const hh = this._config.hour24 ? String(now.getHours()).padStart(2, "0") : String(now.getHours() % 12 || 12);
@@ -670,6 +848,7 @@ class PanelHeroCard extends PanelBase {
   _update() {
     if (!this._built) return;
     const $ = (s) => this._root.querySelector(s), ws = this._hass.states[this._config.weather];
+    this._batt();
     if (!ws) return;
     const night = this._hass.states["sun.sun"]?.state === "below_horizon";
     const [icon, col] = wxIcon(ws.state, night);
@@ -957,28 +1136,36 @@ const Ambient = {
         .np .a { font-size: 16px; font-weight: 500; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         :host(.dim) .face, :host(.dim) .np { opacity:.42; }
         :host(.dim) .b { opacity:.45; }
+        :host(.still) .b { animation-play-state: paused; }   /* Low Power: no continuous animation */
+        .date { display:flex; align-items:center; gap: 22px; }
+        .ab { display:none; align-items:center; gap: 9px; font-size: 24px; font-weight: 600; opacity:.85; }
+        .ab.on { display:flex; }
+        .ab .bat { font-size: 21px; }
+        ${BATT_CSS}
         @media (prefers-reduced-motion: reduce) { .b, .face { animation:none; } }
         @media (max-width: 900px) { .time { font-size: 200px; letter-spacing: -10px; } }
       </style>
       <div class="flow"><div class="b b1"></div><div class="b b2"></div><div class="b b3"></div><div class="b b4"></div><div class="vign"></div></div>
-      <div class="face"><div class="time"></div><div class="date"></div><div class="wx"><ha-icon></ha-icon><span></span></div></div>
+      <div class="face"><div class="time"></div><div class="date"><span class="dt"></span><span class="ab"><span class="pc"></span>${battGlyph()}</span></div><div class="wx"><ha-icon></ha-icon><span></span></div></div>
       <div class="np"><img alt=""><div style="min-width:0"><div class="t"></div><div class="a"></div></div></div>`;
       this.el.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.hide(); }, true);
       const reset = () => this.kick();
       for (const ev of ["pointerdown", "keydown", "wheel"]) addEventListener(ev, reset, { capture: true, passive: true });
       setInterval(() => this.shown && this.paint(), 5000);
+      Battery.listeners.add((b, p) => { if (b.low !== p.low) this.kick(); if (this.shown) this.paint(); });
     }
     this.kick();
   },
   detach() { this.users = Math.max(0, this.users - 1); if (!this.users) { clearTimeout(this.timer); this.hide(true); } },
   kick() {
     clearTimeout(this.timer); if (!this.users || !this.cfg) return;
-    const s = Prefs.get("idle") ?? this.cfg.idle_seconds ?? 120;
+    let s = Prefs.get("idle") ?? this.cfg.idle_seconds ?? 120;
+    if (Battery.s.low && s > 0) s = Math.min(s, Battery.cfg().lowPowerIdle); // Low Power: idle face sooner ("Never" is respected)
     if (s > 0) this.timer = setTimeout(() => this.show(), s * 1000);
   },
   period() { const H = new Date().getHours(); return H >= 22 || H < 5 ? "night" : H < 10 ? "morning" : H < 17 ? "day" : "evening"; },
   show(force) {
-    if (this.shown || !this.el || (Sheet.isOpen && !force)) { this.kick(); return; }
+    if (this.shown || !this.el || ((Sheet.isOpen || Alert.isOpen) && !force)) { this.kick(); return; }
     this.shown = true; this.paint();
     this.el.classList.remove("leaving"); requestAnimationFrame(() => this.el.classList.add("on"));
   },
@@ -993,9 +1180,13 @@ const Ambient = {
     const $ = (s) => this.root.querySelector(s), now = new Date(), cols = this.palettes[this.period()];
     this.root.querySelectorAll(".b").forEach((b, i) => b.style.setProperty("--c", cols[i]));
     const H = now.getHours();
-    this.el.classList.toggle("dim", !!Prefs.get("nightDim") && Veil.night());
+    const b = Battery.s;
+    this.el.classList.toggle("dim", (!!Prefs.get("nightDim") && Veil.night()) || !!b.low);
+    this.el.classList.toggle("still", !!b.low);
+    const ab = $(".ab"); ab.classList.toggle("on", b.ok && !b.power);
+    if (b.ok) { $(".ab .pc").textContent = `${b.level}%`; paintBatt($(".ab .bat"), b); }
     $(".time").textContent = `${this.cfg.hour24 ? String(H).padStart(2, "0") : H % 12 || 12}:${String(now.getMinutes()).padStart(2, "0")}`;
-    $(".date").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+    $(".date .dt").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
     const ws = this.hass?.states[this.cfg.weather];
     if (ws) { const [ic] = wxIcon(ws.state, this.hass.states["sun.sun"]?.state === "below_horizon"); $(".wx ha-icon").setAttribute("icon", ic); $(".wx span").textContent = `${r0(ws.attributes.temperature)}° ${COND[ws.state] || ""}`; }
     const mp = this.hass?.states[this.cfg.media], playing = mp?.state === "playing";
@@ -1014,7 +1205,7 @@ class PanelAmbientCard extends HTMLElement {
 
 for (const [n, c] of [["panel-hero-card", PanelHeroCard], ["panel-forecast-card", PanelForecastCard], ["panel-lights-card", PanelLightsCard],
   ["panel-media-card", PanelMediaCard], ["panel-ambient-card", PanelAmbientCard]]) customElements.get(n) || customElements.define(n, c);
-window.__panel = { Sheet, Ambient, Prefs, Veil, version: PANEL_VERSION };
+window.__panel = { Sheet, Ambient, Prefs, Veil, Battery, Alert, Island, version: PANEL_VERSION };
 window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "panel-hero-card", name: "Panel: clock & weather" }, { type: "panel-forecast-card", name: "Panel: forecast" },

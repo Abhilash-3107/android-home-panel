@@ -355,3 +355,81 @@ To re-apply: `adb push device/fully-prefs.sh /data/local/tmp/ && adb shell su -c
   **Undo:** `touch /data/adb/ha/adb-wifi.disable` (or remove the script) then `setprop service.adb.tcp.port -1; stop adbd; start adbd`.
 - `deploy-config` now relaunches Fully after HA is back. The kiosk otherwise keeps the old page and JS after a deploy. Set `KIOSK_RELOAD=0` to skip.
 - **Recommended:** reserve 192.168.1.112 for the tablet in the router's DHCP settings (wireless adb + bookmarks depend on it).
+
+---
+
+## 2026-12-02 — Phase 4d: Battery awareness (panel v3.2.1)
+Owner request: the panel must be usable on battery and **must not die silently**. It needs an Apple-style warning to connect power.
+
+### Data path (no tokens on the device)
+| step | what |
+|---|---|
+| Android → file | `panel-bridge.sh` (root) runs `dumpsys battery` every 5 s (~25 ms, native). One `awk` pass writes `/data/debian/home/homeassistant/.panel/battery.json` (`level, status, plugged, charging, temperature, voltage, health, protect, protect_threshold, protect_holding, ts`). It writes **at once** when plug/status/level/protection change, and at least every 30 s as a heartbeat. Real plug/unplug is caught within **1 s**: the loop now ticks every second and reads `/sys/class/power_supply/{ac,usb}/online` with shell builtins only. `dumpsys` is used, not sysfs, so `dumpsys battery set/unplug` simulations are reflected. |
+| file → HA | `packages/battery.yaml`: a `command_line` sensor `cat`s the file every 30 s. On a change the bridge also POSTs the **local-only webhook** `panel-battery-changed`, and automation "Panel: battery refresh" runs `homeassistant.update_entity`. Measured: HA saw a simulated unplug 5.7 s later (the 5 s dumpsys poll). A real cable event goes through the 1 s sysfs path. |
+| staleness | The sensor's `availability` needs `ts` younger than 150 s and a numeric level. A stale or missing file makes all battery entities **unavailable**. Checked with `/api/template`: `ts=0` → False, fresh → True, no JSON → False. |
+
+### Entities
+| entity | meaning |
+|---|---|
+| `sensor.panel_battery` | %, device_class battery. The JSON fields are attributes. |
+| `binary_sensor.panel_power` | plugged in (device_class plug) |
+| `binary_sensor.panel_charging` | really charging (device_class battery_charging). **Off while One UI "Protect battery" holds the charge**, which is `protect_holding: true`. |
+| `binary_sensor.panel_low_power` | Low Power: on battery and ≤ 20 % |
+| `sensor.panel_battery_temperature` | °C |
+| `automation.panel_battery_refresh_bridge_webhook`, `automation.panel_low_battery_notice` | webhook refresh; HA persistent notification while in Low Power on battery (for anyone opening HA elsewhere), dismissed on plug-in |
+
+### UI (panel.js v3.2.0 → 3.2.1), mapped to Apple guidance
+- **Status only when relevant** (iPadOS status bar "62% ▭", HIG: keep glanceable surfaces calm): "NN% + battery glyph" sits left of ⋯ beside the date **only while on battery**. It's hidden when plugged in, so it never nags at the 80 % protection cap. The same indicator is on the idle "Flow" face.
+  Glyph colours follow iOS: white normally, **yellow in Low Power**, red ≤ 20 % only if Low Power is off, green + bolt when connected.
+- **Low Battery alert** (iOS/iPadOS "Low Battery — 20% battery remaining"; HIG Alerts: short title, one-sentence message, one "OK", no dismiss by tapping outside): centred 420 px alert with the sheet material and a 35 % dim.
+  It zooms in from 1.12 on `--spring-sheet` and shrinks/fades out. Title "Low Battery". Body "20% battery remaining.\nConnect the panel to power.".
+  At ≤ 5 % (critical) the body reads "…The panel will turn off soon unless it's connected to power." (macOS wording). When Low Power is on, a footnote says so.
+  - Thresholds **20 / 10 / 5 %**. There is **one alert per crossing**: alerted thresholds are kept in `localStorage` (`panel.battAlerted`), so a reload or sensor blip doesn't repeat one. They **re-arm when power is connected**.
+    If the alert is already open when the next threshold is crossed, the text updates in place and no second alert stacks.
+  - The alert **wakes the idle face**, and the idle face won't come up over an open alert.
+  - **Connecting power dismisses it automatically.**
+- **Charging confirmation** (Dynamic Island compact pill): a black capsule at the top centre springs open (`--spring-bouncy`). It shows "Charging" (or "Charging On Hold" when Protect battery holds at 80 %, "Charged", "Connected") on the left and green "NN%" + bolt glyph on the right. It holds 3.4 s, then contracts. It also shows over the idle face.
+- **Low Power** (iOS Low Power Mode, which dims and reduces animation; LCD panel, so the backlight is the real lever): on battery and ≤ 20 %:
+  - `packages/kiosk.yaml` caps the **scheduled** backlight at `low_power_pct: 35` (auto → 35 %, evening 35 → 35, night 6 stays 6). A manual Auto/Bright/Dim override in Settings is respected. It's restored the moment power returns: the automation has a new trigger on `binary_sensor.panel_low_power`.
+  - The idle delay is shortened to `min(setting, 60 s)`. "Never" is respected.
+  - The idle face is dimmed like night dim, and its colour-field animation is **paused**. That animation is the only continuous GPU work on the page.
+- Motion: transform/opacity only, transitions (interruptible). `prefers-reduced-motion` gives crossfades. No new backdrop-filter layer on the main page; only the alert, when shown, adds one.
+
+### Always-on while unplugged (verified)
+- `stay_on_while_plugged_in=7` only covers power. **On battery, Fully's `keepScreenOn` holds the screen.**
+  Test: battery simulated unplugged (`mIsPowered=false`, `mStayOn=false`) and `screen_off_timeout` temporarily set to 15 s. After 47 s without a touch, `mWakefulness=Awake`, held by `SCREEN_BRIGHT_WAKE_LOCK 'WindowManager' ws=de.ozerov.fully` (FLAG_KEEP_SCREEN_ON). The timeout was restored to 600000.
+- Fully prefs already right: `keepScreenOn=true`, `sleepOnPowerDisconnect=false`, `forceSleepIfUnplugged=false`, `batteryWarning=0` (Fully's own warning is off, so it doesn't duplicate ours). **No change needed.**
+- Caveat: when something other than Fully is in front (owner maintenance), the 10 min `screen_off_timeout` applies on battery. Pressing the power button turns the screen off as usual. Neither is fought.
+- **Samsung's own handling (left alone):** at low levels SystemUI posts a `low_battery` notification (channel LOWBAT, seen at 5 % in the simulation). Fully stayed focused, and no dialog covered the kiosk.
+  One UI may also offer Power saving. We don't change Android's low-battery or shutdown behaviour. Note: after a full drain the tablet powers off, and it does **not** boot by itself when power returns (normal Samsung off-charging). Press the side key.
+
+### Test walkthrough (real device, simulated with `dumpsys battery`)
+| state | command | result | screenshot |
+|---|---|---|---|
+| plugged, 100 % full | (none) | no indicator | `screens/battery-0-plugged.png` |
+| unplugged 60 % | `set level 60; unplug` | "60% ▭" beside the date | `battery-1-unplugged-60.png` |
+| 20 % | `set status 3; set level 20` | Low Battery alert, glyph yellow (Low Power on), backlight automation re-ran (night: stays 6 %) | `battery-2-low-20.png` |
+| OK tapped | `input tap` on OK | dismissed, indicator stays | `battery-3-dismissed-20.png` |
+| idle 60 s at 20 % | (wait) | Flow face after the Low Power 60 s delay, dimmed + still, "20% ▭" on the face | `battery-4-ambient-lowpower-20.png` |
+| 10 % while the face is up | `set level 10` | face woke, alert shown | `battery-5-low-10-woke-ambient.png` |
+| 5 % | `set level 5` | same alert, critical copy in place | `battery-6-critical-5.png` |
+| plug in | `set status 2; set ac 1` | alert auto-dismissed, indicator hidden, "Charging 5% ⚡" pill | `battery-7-plugged-charging-pill.png`, `battery-8-plugged-after-pill.png` |
+| no re-nag | after OK at 20 %, `set level 18` | no new alert | `battery-9-no-renag-18.png` |
+| reset | `dumpsys battery reset` | verified AC powered, status 5, level 100. HA: power on, low power off | |
+- Lights and Spotify were not touched. The only taps were the two on the alert's OK.
+
+### How to change things
+- Alert thresholds / critical level / Low Power idle delay: `BATT` at the top of the battery section in `www/panel/panel.js`. Or per dashboard: `battery: { thresholds: [25, 10, 5], critical: 5, lowPowerIdle: 60 }` on the `panel-ambient-card` config.
+- Low Power threshold: the `<= 20` in `binary_sensor.panel_low_power` (`packages/battery.yaml`). Keep it equal to the first alert threshold.
+- Low Power backlight: `low_power_pct` in the "Kiosk: panel backlight schedule" automation (`packages/kiosk.yaml`).
+- Bridge timings: `POLL` (5 s battery read), `BATT_EVERY` (30 s heartbeat) in `device/panel-bridge.sh`. Staleness window: `150` in the sensor's `availability`.
+
+### Files
+`device/panel-bridge.sh` (battery section, 1 s tick). `ha-config/packages/battery.yaml` (new). `ha-config/packages/kiosk.yaml` (Low Power cap + trigger). `ha-config/www/panel/panel.js` (v3.2.1: `Battery`, `Alert`, `Island`, hero/ambient indicator). `ha-config/configuration.yaml` (`?v=3.2.1`). `DESIGN.md` (§7), `screens/battery-*.png`.
+Installed bridge: `/data/adb/ha/panel-bridge.sh`. The previous version is kept at `/data/adb/ha/panel-bridge.sh.pre4d`. Config backups: `/data/adb/ha/config-backups/config-20261202-040128.tgz` (before 4d) and the one before v3.2.1.
+
+### Undo
+1. Bridge: `su -mm -c 'cp /data/adb/ha/panel-bridge.sh.pre4d /data/adb/ha/panel-bridge.sh'`, then restart it (kill the pid, wait for the pid file to go, `setsid … &`, see Phase 4c). Then `rm /data/debian/home/homeassistant/.panel/battery.json`.
+2. HA: delete `ha-config/packages/battery.yaml`, revert `packages/kiosk.yaml` + `www/panel/panel.js` + `configuration.yaml` (`git revert <this commit>`; `?v=` back to 3.1.0), then `tools/deploy-config restart`.
+   The entities then disappear. Remove leftovers in Settings → Entities if they show as "not provided".
+3. Clear the per-device alert memory (optional): `localStorage.removeItem("panel.battAlerted")`. It's harmless if left.
