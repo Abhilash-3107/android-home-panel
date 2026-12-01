@@ -1,5 +1,6 @@
-# Home panel dashboard (YAML mode). Viewport on the SM-X210 in landscape: 1280 x 800 CSS px.
+# Home panel dashboard v2 (HomeView style). Viewport on the SM-X210 in landscape: 1280 x 800 CSS px.
 # Admin escape hatch: append ?disable_km to the URL to show HA's header/sidebar.
+# Tiles: tap = toggle / run; long-press a light = control sheet.
 kiosk_mode:
   kiosk: true
 
@@ -12,109 +13,63 @@ views:
       - type: custom:layout-card
         layout_type: custom:grid-layout
         layout:
-          grid-template-columns: 1.3fr 1fr 1fr
-          grid-template-rows: 268px minmax(0, 1fr) auto
+          grid-template-columns: 1.15fr 1fr
+          grid-template-rows: 400px minmax(0, 1fr)
           grid-template-areas: |
-            "hero     hero   media"
-            "forecast lights media"
-            "chips    chips  chips"
+            "hero     media"
+            "forecast tiles"
           grid-gap: 18px
           padding: 22px
           height: calc(100vh - 44px)
           mediaquery:
             "(max-width: 900px)":
-              grid-template-columns: 1fr 1fr
-              grid-template-rows: auto auto auto auto
+              grid-template-columns: 1fr
+              grid-template-rows: 380px 420px 340px 300px
               grid-template-areas: |
-                "hero  hero"
-                "media lights"
-                "media forecast"
-                "chips chips"
+                "hero"
+                "media"
+                "tiles"
+                "forecast"
               height: auto
         cards:
           - type: custom:panel-hero-card
             weather: weather.home
             location: Mumbai
+            delay: 0
             view_layout: { grid-area: hero }
+
+          - type: custom:panel-media-card
+            entity: media_player.spotify
+            delay: 90
+            view_layout: { grid-area: media }
 
           - type: custom:panel-forecast-card
             weather: weather.home
             hours: 7
-            days: 5
+            days: 4
+            delay: 160
             view_layout: { grid-area: forecast }
 
-          - type: vertical-stack
-            view_layout: { grid-area: lights }
-            cards:
-              - type: custom:mushroom-title-card
-                title: Lights
-                subtitle: >-
-                  {% set on = states.light | selectattr('state','eq','on') | list | count %}
-                  {{ 'All off' if on == 0 else (on ~ ' on') }}
-                card_mod:
-                  style: |
-                    ha-card { padding: 4px 6px 0 !important; backdrop-filter: none !important; }
-              - type: custom:mushroom-light-card
-                entity: light.wiz_rgbw_tunable_e25658
-                name: Colour Lamp
-                icon: mdi:lamp
-                use_light_color: true
-                show_brightness_control: true
-                show_color_temp_control: true
-                show_color_control: true
-                collapsible_controls: false
-              - type: custom:mushroom-light-card
-                entity: light.wiz_tunable_white_bc598e
-                name: White Lamp
-                icon: mdi:ceiling-light
-                use_light_color: true
-                show_brightness_control: true
-                show_color_temp_control: true
-                collapsible_controls: false
+          - type: custom:panel-tiles-card
+            columns: 4
+            delay: 220
+            view_layout: { grid-area: tiles }
+            tiles:
+              - { entity: light.wiz_rgbw_tunable_e25658, name: Colour Lamp, icon: "mdi:lamp" }
+              - { entity: light.wiz_tunable_white_bc598e, name: White Lamp, icon: "mdi:ceiling-light" }
+              - { entity: script.panel_scene_relax, name: Relax, icon: "mdi:sofa-outline", subtitle: Scene }
+              - { entity: script.panel_scene_focus, name: Focus, icon: "mdi:lightbulb-on-outline", subtitle: Scene }
+              - { entity: script.panel_scene_night, name: Night, icon: "mdi:weather-night", subtitle: Scene }
+              - { entity: script.panel_all_off, name: All Off, icon: "mdi:power", subtitle: Lights }
+              - { entity: sun.sun, name: Sunrise, icon: "mdi:weather-sunset-up" }
+              - { name: More, icon: "mdi:dots-horizontal", subtitle: Rooms & more, navigation_path: /dashboard-panel/more }
 
-          - type: custom:panel-media-card
-            entity: media_player.spotify
-            view_layout: { grid-area: media }
-
-          - type: custom:mushroom-chips-card
-            view_layout: { grid-area: chips }
-            alignment: justify
-            chips:
-              - type: entity
-                entity: script.panel_scene_relax
-                icon: mdi:sofa-outline
-                icon_color: amber
-                content_info: name
-                tap_action: { action: toggle }
-              - type: entity
-                entity: script.panel_scene_focus
-                icon: mdi:lightbulb-on-outline
-                icon_color: blue
-                content_info: name
-                tap_action: { action: toggle }
-              - type: entity
-                entity: script.panel_scene_night
-                icon: mdi:weather-night
-                icon_color: indigo
-                content_info: name
-                tap_action: { action: toggle }
-              - type: entity
-                entity: script.panel_all_off
-                icon: mdi:power
-                icon_color: red
-                content_info: name
-                tap_action: { action: toggle }
-              - type: template
-                icon: >-
-                  {{ 'mdi:weather-sunset-down' if is_state('sun.sun','above_horizon') else 'mdi:weather-sunset-up' }}
-                icon_color: orange
-                content: >-
-                  {% if is_state('sun.sun','above_horizon') %}Sunset {{ as_timestamp(state_attr('sun.sun','next_setting')) | timestamp_custom('%-I:%M %p') }}
-                  {% else %}Sunrise {{ as_timestamp(state_attr('sun.sun','next_rising')) | timestamp_custom('%-I:%M %p') }}{% endif %}
-              - type: template
-                icon: mdi:view-grid-outline
-                content: More
-                tap_action: { action: navigate, navigation_path: /dashboard-panel/more }
+          - type: custom:panel-ambient-card
+            idle_seconds: 120
+            dim_from: 23
+            dim_until: 6
+            weather: weather.home
+            media: media_player.spotify
 
   - title: More
     path: more
