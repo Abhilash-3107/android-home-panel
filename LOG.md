@@ -190,3 +190,19 @@ adb shell su -mm -c 'touch /data/adb/ha/disable; pkill -f "[v]env/bin/hass"; /da
   Added through the config flow, giving `light.wiz_tunable_white_bc598e`.
 - **HACS is replaced by the built-in Marketplace** (HA 2026.11, Settings → Marketplace). No HACS install needed.
   WS commands: `marketplace/repositories/list`, `marketplace/repository/install`, `…/uninstall`, `marketplace/warning/accept` (the user accepts in the UI).
+
+---
+
+## 2026-12-02 — Phase 4a: Dashboard v1
+- **Marketplace** (built-in HACS replacement): user accepted the warning. Installed via WS `marketplace/repository/install`:
+  Mushroom v5.3.0, Bubble Card v3.4.3, card-mod v4.2.1, kiosk-mode v16.0.0, layout-card v2.4.7. All auto-registered as `/local/community/...` resources.
+- **Spotify**: the user made a developer app (redirect `https://my.home-assistant.io/redirect/oauth`) and added the integration, giving `media_player.spotify`.
+- **Second WiZ bulb** found at 192.168.1.113 (RGBW, 2200–6500 K), giving `light.wiz_rgbw_tunable_e25658`. Friendly names: Colour Lamp / White Lamp (`packages/panel.yaml`).
+- Config lives in the repo under `ha-config/`, deployed with `tools/deploy-config [restart|reload]` (backs up to `/data/adb/ha/config-backups/`, runs `check_config`, aborts on failure).
+  - `configuration.yaml`: packages, `extra_module_url` (card-mod + `/local/panel/panel.js?v=…`), YAML dashboard `dashboard-panel`.
+  - `themes/panel.yaml`: **Panel Light / Panel Dark** (Inter, 22px radius, frosted glass via card-mod, larger Mushroom controls, ±3px 20-min pixel-shift drift).
+  - `packages/panel.yaml`: scene scripts (Relax/Focus/Night/All off) and automation that switches the theme with `sun.sun`.
+  - `www/panel/panel.js`: custom cards `panel-hero-card`, `panel-forecast-card`, `panel-media-card`, plus Inter v4.1 (OFL) served locally.
+  - `dashboards/panel.yaml`: 1280×800 grid; kiosk-mode `kiosk: true` (escape hatch: `?disable_km`).
+- Gotchas fixed: panel views force `--ha-card-border-radius: 0` (so the radius is a literal in card-mod); layout-card height is content-box (`calc(100vh - 44px)`).
+- Screenshots: `screens/dash-v1-dark.jpg`, `screens/dash-v1-light.jpg` (1280×800 preview in Mac Chrome).
