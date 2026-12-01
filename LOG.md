@@ -46,3 +46,16 @@ Screenshot: `screens/p0-devopts.png`
 
 ### Open issue
 - OEM unlocking toggle absent → bootloader cannot be unlocked yet. See Phase 1 discussion.
+
+---
+
+## 2026-12-01 — Attempt to reveal OEM unlocking
+
+1. Toggled Developer options off/on and restarted Settings → toggle still absent.
+2. `settings put global stay_on_while_plugged_in 7` (screen stays on while charging; planned for Phase 2 anyway). **Undo:** `settings put global stay_on_while_plugged_in 0`
+3. Date trick, partial:
+   - Turned off automatic time and set the date to 2026-11-20.
+   - Re-enabled `com.wssyncmldm`/`com.sec.android.soagent` temporarily.
+   - In Settings → Software update, turned **"Auto download over Wi-Fi" OFF** (it was ON). This setting is kept. **Undo:** toggle it back on in the same screen.
+   - Did **not** tap "Download and install". The step was blocked by the agent permission policy as too close to triggering an OTA.
+4. Restored: updater packages disabled again, automatic time back on (date correct). KnoxGuard is still `Checking`, and OEM unlocking is still absent.
