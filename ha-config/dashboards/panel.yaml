@@ -13,7 +13,7 @@ views:
       - type: custom:layout-card
         layout_type: custom:grid-layout
         layout:
-          grid-template-columns: 1.12fr 1fr
+          grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr)
           grid-template-rows: 400px minmax(0, 1fr) 190px
           grid-template-areas: |
             "hero     media"

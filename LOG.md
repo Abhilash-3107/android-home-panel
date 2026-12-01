@@ -433,3 +433,12 @@ Installed bridge: `/data/adb/ha/panel-bridge.sh`. The previous version is kept a
 2. HA: delete `ha-config/packages/battery.yaml`, revert `packages/kiosk.yaml` + `www/panel/panel.js` + `configuration.yaml` (`git revert <this commit>`; `?v=` back to 3.1.0), then `tools/deploy-config restart`.
    The entities then disappear. Remove leftovers in Settings → Entities if they show as "not provided".
 3. Clear the per-device alert memory (optional): `localStorage.removeItem("panel.battAlerted")`. It's harmless if left.
+
+---
+
+## 2026-12-02 — Housekeeping
+- **Router**: the owner added a DHCP address reservation in the TP-Link Deco app: MAC `xx:xx:xx:xx:xx:xx` → **192.168.1.112** (verified).
+  The Deco web UI has no reservation page; it's app-only.
+  The MAC is Android's per-network randomised MAC. It changes if the tablet forgets `home_wifi_hall` or is reset, and then the reservation must be updated.
+- **Project skills** in `.claude/skills/`: `panel-apple-design`, `panel-deploy`, `panel-connect`, `panel-add-device`, `panel-recovery`.
+- Grid columns are now `minmax(0, 1.12fr) minmax(0, 1fr)`. A long artist name no longer widens the media column (found in Phase 4d).
