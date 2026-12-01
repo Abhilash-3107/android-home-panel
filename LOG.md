@@ -140,3 +140,44 @@ Screenshot: `screens/p0-devopts.png`
   | stay_on_while_plugged_in | 7 | 0 |
 - Display: already 90 Hz (refresh_rate_mode=1, 60–90 adaptive). Unchanged.
 - Note: the Wi-Fi IP changed to **192.168.1.112** after the reset (randomised MAC). It needs to be fixed for HA (Phase 3).
+
+---
+
+## 2026-12-02 — Phase 3: Home Assistant Core in a Debian chroot
+
+### Layout on the tablet
+| path | what |
+|---|---|
+| `/data/debian` | Debian 13 (trixie) arm64 rootfs, official `debian:trixie` image layer from Docker Hub, digest `sha256:6bf9dd8e…f11093` verified |
+| `/data/adb/ha/ha-chroot.sh` | mount helper / `run` / `shell` (source: `device/ha-chroot.sh`) |
+| `/data/adb/ha/ha-supervise.sh` | restart loop, wake lock, oom_score_adj -900, runs hass under bt-guard (source: `device/ha-supervise.sh`) |
+| `/data/adb/service.d/homeassistant.sh` | Magisk boot hook that starts the supervisor (source: `device/service.d-homeassistant.sh`) |
+| `/data/adb/ha/supervisor.log` | start/exit log |
+| chroot `/home/homeassistant/venv` | HA **2026.11.3** on CPython **3.14.10** (uv 0.13.11, official astral-sh release, sha256 verified) |
+| chroot `/home/homeassistant/.homeassistant` | HA config (also `home-assistant.log`) |
+| chroot `/usr/local/bin/bt-guard` | seccomp launcher (source: `device/bt-guard.c`) |
+
+- In the chroot: `/etc/resolv.conf` → AdGuard DNS 94.140.14.14/15.15, groups `aid_inet`(3003)/`aid_net_raw`(3004), user `homeassistant` uid 8123,
+  `APT::Sandbox::User "root"` (Android only allows network for group 3003).
+- Shell into the chroot: `adb shell su -mm -c '/data/adb/ha/ha-chroot.sh shell'`
+
+### Incident: kernel panic from HA's Bluetooth (02:19)
+- On first start, HA's bluetooth integration created an `AF_BLUETOOTH` socket, which hit a kernel panic: `Oops - BUG PC = bt_sock_create+0x170/0x174`
+  (`dumpsys dropbox` SYSTEM_LAST_KMSG_…_KP, saved at `dl/kp-0219.txt`). Watchdog reboot.
+- The reboot corrupted the half-written `bleak` and `dbus_fast` packages (57 zeroed files), so hass crashed with rc=1 (`source code string cannot contain null bytes`).
+- Fix:
+  1. Removed and reinstalled `bleak==3.0.2` and `dbus-fast==5.0.22`. A scan now finds 0 bad files. Reset the HA config dir (only first-run files were in it).
+  2. **bt-guard**: a seccomp filter that makes `socket(AF_BLUETOOTH, …)` return EAFNOSUPPORT. It's needed because btsocket/bluetooth_adapters call libc via ctypes.
+     Proven with a test build blocking AF_INET6 (Python socket and ctypes both blocked, AF_INET unaffected). The live hass process shows `Seccomp: 2`.
+  3. `sitecustomize.py` in the venv: a Python-level guard as a second layer.
+- **Consequence: Bluetooth integrations cannot be used in HA on this device.** WiZ/Spotify/weather are all Wi-Fi.
+
+### Verified
+- HA serves http://192.168.1.112:8123 (and localhost on the tablet). RSS ~200 MB, 0 errors, ~1.2 GB RAM free.
+- Reboot test: clean `_RP` reboot, HA auto-started ~90 s after boot.
+
+### Undo / remove HA entirely
+```
+adb shell su -mm -c 'touch /data/adb/ha/disable; pkill -f "[v]env/bin/hass"; /data/adb/ha/ha-chroot.sh umount; rm -rf /data/adb/service.d/homeassistant.sh /data/adb/ha /data/debian'
+```
+(Unmount BEFORE `rm -rf /data/debian`, otherwise the bind-mounted /dev gets deleted.)
