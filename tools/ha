@@ -1,0 +1,6 @@
+#!/bin/bash
+# HA REST helper. usage: tools/ha GET /api/states   |   tools/ha POST /api/... '{"json":1}'
+HA_URL=${HA_URL:-http://192.168.1.112:8123}
+T=$(tr -d '\n\r ' < "$(dirname "$0")/../.ha_token")
+m=$1; p=$2; shift 2
+curl -s -m 30 -X "$m" -H "Authorization: Bearer $T" -H "Content-Type: application/json" ${1:+-d "$1"} "$HA_URL$p"
