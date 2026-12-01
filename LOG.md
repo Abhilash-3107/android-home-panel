@@ -229,3 +229,112 @@ Design rules and sources are in `DESIGN.md` (HIG Motion/Materials/Sheets/Dark Mo
 - **Undo:** `git revert` the Phase 4b commit (or `git checkout 5a4e5b7 -- ha-config/www ha-config/dashboards ha-config/themes ha-config/packages/panel.yaml`), set `?v=` back to `2.0.2`, then `tools/deploy-config restart`.
   On-device backups taken before each deploy: `/data/adb/ha/config-backups/config-20261202-032237.tgz` (before v3.0.0) and `config-20261202-032535.tgz` (before v3.0.1).
   If you restore one of these, keep the Phase 4c kiosk/auth changes in mind, since those were deployed from the same tree.
+
+---
+
+## 2026-12-02 — Phase 4c: Kiosk, auto-login, night dimming
+
+### Kiosk browser choice: Fully Kiosk Browser, free edition
+| Option | Verdict |
+|---|---|
+| **Fully Kiosk Browser (free)** | **Chosen.** All free features (no PLUS marker on fully-kiosk.com/docs/en/features/all): autostart on boot, fullscreen + immersive sticky, keep screen on, orientation lock, auto reload on network reconnect and on page-load errors, zoom off, pull-to-refresh off, settings import/export. Mature, widely used for HA wall panels, targetSdk 36. Updates: manual APK (no Play Store), but the app is simple and rarely needs updating. |
+| HA Companion (F-Droid "minimal") | Open source and auto-updatable through the F-Droid client, but there is no launch-on-boot and no auto-reload/recover setting, onboarding needs manual taps, and it brings sensors, notifications and background services a wall panel doesn't need. |
+| WallPanel | Effectively unmaintained (last release years old). Not a good fit for Android 15. |
+
+**PLUS-only in Fully (NOT used, each one shows a "PLUS Features Activated / Please Get a License" watermark):** Kiosk Mode (lockdown, PIN, **and its "Fully as Home app" launcher replacement**), Remote Admin, REST API, JavaScript Interface, MQTT, Motion detection, Screensaver, Root/Device Owner/Knox settings, auto-restart after update.
+- Tested: making Fully the HOME app (`cmd role add-role-holder android.app.role.HOME de.ozerov.fully`, after enabling its `.LauncherReplacement` component) makes Fully ask "Switch Kiosk Mode off?". Answering No turns on `kioskMode`, which is PLUS, and the watermark appears. **Reverted.** The Samsung One UI launcher is HOME again and `.LauncherReplacement` is back to its manifest default (disabled).
+- **Free replacement for "prevent casual exit":** a root **kiosk watchdog** in the panel bridge (below). If anything other than Fully is in the foreground and nobody has touched the screen for 5 minutes, Fully is brought back. It also recovers Fully after a crash, and acts as a boot fallback.
+
+**Download:** `https://www.fully-kiosk.com/files/2026/10/Fully-Kiosk-Browser-v1.61.4.apk` (linked from fully-kiosk.com/docs/en/getting-started/downloads), saved to `dl/fully/`.
+- Version **1.61.4** (versionCode 101509), minSdk 23, targetSdk 36. Package `de.ozerov.fully`.
+- SHA-256 `42df2da1ef35074611159e1b07c7d16a442ba72079b652d1dd7d5168aa43dec7`
+- Signature: `apksigner` isn't installed on the Mac. `jarsigner -verify` OK (v1 scheme), and Android verified the v2 signature on install (`signatures version:2`).
+  Signer `CN=Alexey Ozerov, O=Home, L=Dormagen, ST=NRW, C=DE` (Fully's developer), cert SHA-256 `BF:9A:9E:13:ED:71:40:AF:72:58:DC:AC:DE:D0:37:97:76:05:0B:0B:8D:43:05:B3:4A:82:5F:1D:E5:D0:E3:62`.
+  **When updating, the new APK must show this same cert** (`keytool -printcert -jarfile <apk>`). Android also refuses an update signed with a different key.
+- Installed: `adb install dl/fully/Fully-Kiosk-Browser-v1.61.4.apk`. **Undo:** `adb uninstall de.ozerov.fully`.
+- Permission granted: `appops set de.ozerov.fully SYSTEM_ALERT_WINDOW allow` (needed for Launch on Boot). **Undo:** `appops set de.ozerov.fully SYSTEM_ALERT_WINDOW default`.
+
+### Fully settings (via root, `device/fully-prefs.sh`)
+The script edits `/data/data/de.ozerov.fully/shared_prefs/de.ozerov.fully_preferences.xml` while Fully is stopped. It restores owner, mode and **SELinux MLS categories**, because `sed -i` drops the `:c248,c256,…` categories.
+The pristine first-run file is backed up at `/data/adb/ha/fully_preferences.xml.orig`.
+| key | value | why |
+|---|---|---|
+| startURL | `http://localhost:8123/dashboard-panel/home` | localhost → trusted-network auto-login |
+| launchOnBoot | true | autostart |
+| kioskMode | false | PLUS (watermark) |
+| forceScreenOrientation | 2 (= `SCREEN_ORIENTATION_LANDSCAPE`, verified in dumpsys) | landscape |
+| showStatusBar / showNavigationBar / showActionBar | false | full screen |
+| forceImmersive | true | immersive sticky (bars only reappear on an edge swipe) |
+| keepScreenOn | true (default) | screen stays bright while Fully is in front |
+| reloadOnInternet | true | reload after a Wi-Fi blip |
+| reloadPageFailure | 15 | reload 15 s after a page-load error (HA restarting or booting) |
+| waitInternetOnReload | false | HA is localhost, so don't wait for Wi-Fi |
+| enablePullToRefresh | false (default) | |
+| enableZoom | false | |
+| webviewLongTap | false; disableContextMenu true | no text selection or context menu (HA hold actions use JS events, so they're unaffected) |
+| webviewOverscroll | false | no overscroll glow |
+| swipeNavigation | false | |
+| showMenuHint | false | no "swipe from left" toast |
+| deleteWebstorageOnReload / deleteCookiesOnReload | false | keeps the HA auth token in localStorage |
+
+To re-apply: `adb push device/fully-prefs.sh /data/local/tmp/ && adb shell su -c 'sh /data/local/tmp/fully-prefs.sh'` (it stops Fully; the watchdog or a tap restarts it).
+**Undo all Fully settings:** `am force-stop de.ozerov.fully; cp /data/adb/ha/fully_preferences.xml.orig <prefs path>`, then fix owner and context as the script does. Or just uninstall Fully.
+
+### HA auto-login as non-admin "Panel"
+- User created via WS `config/auth/create` `{"name":"Panel","group_ids":["system-users"],"local_only":true}` → id `391d1702537a48989b8dc98582896574`. No password and no credentials.
+- `configuration.yaml` → `homeassistant: auth_providers:` adds `trusted_networks` (127.0.0.1/32 and ::1/128 only, both mapped by `trusted_users` to Panel, `allow_bypass_login: true`), then `homeassistant`.
+- Verified:
+  - From the Mac (LAN): `/auth/providers` lists only "Home Assistant Local". `login_flow` with `trusted_networks` returns "Invalid handler specified", and the password form still appears.
+  - From the tablet (127.0.0.1 and [::1]): the trusted_networks flow returns `create_entry` immediately, with no form.
+  - Fully opened the dashboard with no login screen. HA's `.storage/auth` shows a new refresh token for **Panel**, client `http://localhost:8123/`, last IP `::1`.
+  - The dashboard isn't `require_admin`, so Panel sees it. kiosk-mode hides the header and sidebar. The Panel user has no profile theme, so it follows the backend theme (`frontend.set_theme` in panel.yaml); the dark theme at night was confirmed in a screenshot.
+  - Note: anything running on the tablet itself can log in as Panel, which is non-admin and local_only.
+- **Undo:** remove the `auth_providers:` block from `configuration.yaml` → `tools/deploy-config restart`. Then delete the user in Settings → People (or WS `config/auth/delete` `{"user_id":"391d…6574"}`).
+- HA admin: log in normally from the Mac (`http://192.168.1.112:8123`), or open the dashboard with `?disable_km` there. The tablet only ever shows Panel.
+
+### Night dimming + kiosk watchdog: root bridge
+- **HA side** (`ha-config/packages/kiosk.yaml`): `shell_command.panel_bridge_write key value` atomically writes one-line files in the chroot at `/home/homeassistant/.panel/`. Key and value are whitelisted by the template.
+  - `backlight`: `auto` (adaptive brightness) or `1`–`100` (manual %). Automation **"Kiosk: panel backlight schedule"** runs at HA start, 06:00, 21:30, 23:00, hourly at :07, and when the override changes.
+    Schedule: **06:00–21:30 auto, 21:30–23:00 35 %, 23:00–06:00 6 %** (variables `evening_pct`, `night_pct`, `bright_pct` at the top of the automation).
+    `input_select.panel_backlight_override`: Schedule / Auto / Bright (80 %) / Dim (6 %). It resets to Schedule on HA restart.
+  - `kiosk`: `on`/`off` from `input_boolean.panel_kiosk_lock` ("Panel kiosk lock"). Turn it **off** for maintenance; it goes back on at every HA restart.
+- **Android side**: `/data/adb/ha/panel-bridge.sh` (source `device/panel-bridge.sh`), started by `/data/adb/service.d/panel-bridge.sh` (source `device/service.d-panel-bridge.sh`).
+  - Every 5 s it reads the files with shell builtins. It runs `settings put system screen_brightness_mode 0|1` / `screen_brightness N` (N = pct×255/100, min 1) only when the value changes, plus a re-assert every 5 min.
+  - Watchdog every 30 s (two `dumpsys` calls of about 20 ms each): if the top activity isn't `de.ozerov.fully` and `lastUserActivityTime` is more than 5 min ago, it runs `am start -n de.ozerov.fully/.MainActivity`. The first check, 90 s after boot, ignores the idle timer, as a boot fallback.
+  - Log `/data/adb/ha/panel-bridge.log` (rotates to `.log.1` at 64 KB), state in `/data/adb/ha/panel-bridge.state`, single-instance pid file `/data/adb/ha/panel-bridge.pid`.
+  - Stop: `touch /data/adb/ha/panel-bridge.disable` (exits within 5 s). Pause only the watchdog: `touch /data/adb/ha/kiosk-watchdog.disable`, or turn the HA "Panel kiosk lock" off.
+  - Restart by hand: `kill $(cat /data/adb/ha/panel-bridge.pid)`, **wait until the pid file is gone** (the trap only runs after the current `sleep`), then `su -mm -c 'setsid /data/adb/ha/panel-bridge.sh </dev/null >/dev/null 2>&1 &'`.
+  - **Undo:** `touch /data/adb/ha/panel-bridge.disable; rm /data/adb/service.d/panel-bridge.sh /data/adb/ha/panel-bridge.*`, delete `packages/kiosk.yaml`, then `settings put system screen_brightness_mode 1`.
+- Verified: at 03:20 (night) HA wrote `6` and the bridge applied `mode=0 level=15`. The watchdog brought Fully back from the One UI launcher (log line `watchdog: foreground 'com.sec.android.app.launcher/…' … -> starting Fully`).
+- Screen stays on 24/7: `stay_on_while_plugged_in=7` (Phase 2) plus Fully keepScreenOn. Burn-in is handled by the dashboard's own idle face.
+
+### Android settings changed
+| setting | before | after | undo |
+|---|---|---|---|
+| `settings put system accelerometer_rotation` | 1 | 0 (rotation locked) | `… 1` |
+| `settings put system user_rotation` | 0 | 1 (landscape, 90°) | `… 0` |
+| `settings put system screen_off_timeout` | 30000 | 600000 (10 min, only matters when Fully isn't in front) | `… 30000` |
+| `locksettings set-disabled` | false | true (verified first: no credential set, `locksettings verify` succeeds without one) | `locksettings set-disabled false` |
+| screen_brightness_mode / screen_brightness | 1 / 101 | managed by the bridge | `settings put system screen_brightness_mode 1` |
+| HOME app | One UI launcher | unchanged (One UI launcher) | none |
+- Samsung updater is still disabled (verified): `com.wssyncmldm` and `com.sec.android.soagent` are in `pm list packages -d`, and `ota_disable_automatic_update=1`.
+
+### How the owner gets out of the kiosk
+1. Swipe in from the top or bottom edge to reveal the system bars (immersive mode). Tap **Home** → One UI launcher → Settings or any app.
+   Or swipe in from the **left edge** → Fully menu → *Exit* / *Settings*.
+2. You then have as long as you keep using the tablet. After **5 min without a touch**, the watchdog puts the dashboard back.
+   For longer work: in HA on another device, turn **"Panel kiosk lock" off** (turn it back on afterwards; an HA restart does this anyway). Or via adb: `su -c 'touch /data/adb/ha/kiosk-watchdog.disable'`.
+3. Fully settings are not PIN-protected (the PIN is PLUS). That's acceptable for a home panel.
+
+### Updating Fully later
+1. Check fully-kiosk.com/docs/en/getting-started/downloads for a new APK. Download only from there, into `dl/fully/`.
+2. `shasum -a 256 <apk>` and `keytool -printcert -jarfile <apk>`. The cert SHA-256 must be `BF:9A:9E:13:…:E3:62` (above).
+3. `adb install -r <apk>` keeps the settings. Check the release notes for breaking changes first (1.57 had some).
+- Android System WebView is **131.0.6778.260** (factory, Dec 2024). Without a Google account, Play can't update it. HA 2026.11 renders fine with it today. If a future HA frontend needs a newer Chromium, that's the item to revisit.
+
+### Screenshots and reboot test
+- `screens/kiosk-first-autologin.png`: the first Fully start, logged in as Panel with no login screen, landscape, no system bars.
+- `screens/kiosk-watchdog-relaunch.png`: Fully brought back by the watchdog. No watermark.
+- `screens/kiosk-plus-watermark-home-test.png`: why Fully is not the HOME app (the PLUS watermark appears).
+- Reboot test (`adb reboot`, 03:29): the tablet came back on Wi-Fi and **HA came up**. Both kiosk automations ran at HA start (last_triggered 21:59:43Z).
+  **The USB link did not re-enumerate after the reboot**, so the Android-side checks after the reboot (bridge running, Fully autostart screenshot, dimming test) are **pending** until adb is back.
