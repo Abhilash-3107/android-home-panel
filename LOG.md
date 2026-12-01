@@ -109,3 +109,15 @@ Screenshot: `screens/p0-devopts.png`
 - Developer options → OEM unlocking: "Bootloader already unlocked". Safe to flash.
 - After the wipe, disabled the updater again (`com.wssyncmldm`, `com.sec.android.soagent`), set `ota_disable_automatic_update=1` and `stay_on_while_plugged_in=7`.
 - Next: user flashes `magisk_patched-31100_HTc1e.tar` in the Odin AP slot on a Windows PC (ODIN-STEPS.md Part B).
+
+### Step 5: Flash Magisk (2026-12-02, user, Windows PC, Odin3 v3.14 from FileHorse)
+- Odin AP = `magisk_patched-31100_HTc1e.tar` only. Auto Reboot + F. Reset Time ticked, Re-Partition off. Result: PASS.
+- After boot: `warranty_bit=1` (Knox tripped, permanent), verified boot `orange`, `/debug_ramdisk/magisk` = 31.1.
+- The factory reset re-enabled the updater, so disabled it again (`com.wssyncmldm`, `com.sec.android.soagent`) and set `ota_disable_automatic_update=1`, `stay_on_while_plugged_in=7`.
+- Reinstalled Magisk app v31.1. Accepted "Requires additional setup", which rebooted. During that reboot the tablet dropped off USB for a while; the user replugged it.
+- Magisk app: Installed 31.1 (31100), Ramdisk Yes, Zygisk off.
+- Superuser → Grant Superuser → **Shell (com.android.shell)** ticked, so `adb shell su` works (uid 0, SELinux Enforcing).
+  **Undo:** untick it in Magisk → Superuser.
+- **Full unroot / return to stock:** Odin with `stock-fallback/` BL + AP + CSC.
+
+## Phase 1 COMPLETE: rooted.
