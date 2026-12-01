@@ -91,3 +91,13 @@ Screenshot: `screens/p0-devopts.png`
 - Magisk v31.1 from github.com/topjohnwu/Magisk releases, sha256 `89cefac0…26ac6e7` (matches release digest)
 - `adb install Magisk-v31.1.apk` → installed. **Undo:** `adb uninstall com.topjohnwu.magisk`
 - Device: `ro.product.first_api_level=33` → has `init_boot`. Magisk will patch init_boot + vbmeta inside the AP tar.
+- Firmware downloaded: `dl/firmware/SAMFW.COM_SM-X210_XSG_X210XXU6DYD9_fac.zip`, zip MD5 `fd9c6d16…544466`, **matches SamFw**. All 4 `.tar.md5` files pass their embedded MD5s.
+- AP has no `init_boot.img`. Ramdisk is in `boot` (Magisk: "Ramdisk: Yes").
+
+### Step 3b: Magisk patch
+- Built `boot_vbmeta_X210XXU6DYD9.tar` (stock `boot.img.lz4` + `vbmeta.img.lz4` from AP) and patched it in Magisk → `magisk_patched-31100_HTc1e.tar`
+  (sha256 `bbb6356d…7947ba`): `boot.img` (ANDROID! header) + `vbmeta.img` (AVB flags = 3, verification disabled).
+- Odin package: `dl/odin-package/` (patched tar, SHA256.txt, stock-fallback/, ODIN-STEPS.md). Steps are also in `ODIN-STEPS.md` in the repo.
+- Plan: AP slot only. BL is left empty because it contains a stock vbmeta.
+
+### Next: Step 4 (bootloader unlock, WIPES) needs an explicit "go"
