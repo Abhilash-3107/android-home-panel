@@ -1,6 +1,6 @@
-# Home panel dashboard v2 (HomeView style). Viewport on the SM-X210 in landscape: 1280 x 800 CSS px.
+# Home panel dashboard v3 (Apple-grade, see ~/tablet-panel/DESIGN.md). Viewport on the SM-X210 in landscape: 1280 x 800 CSS px.
 # Admin escape hatch: append ?disable_km to the URL to show HA's header/sidebar.
-# Tiles: tap = toggle / run; long-press a light = control sheet.
+# Main page: clock, forecast, Now Playing, lamps. Scenes live in the Lights sheet; appearance/idle settings behind the ⋯ next to the date.
 kiosk_mode:
   kiosk: true
 
@@ -13,56 +13,68 @@ views:
       - type: custom:layout-card
         layout_type: custom:grid-layout
         layout:
-          grid-template-columns: 1.15fr 1fr
-          grid-template-rows: 400px minmax(0, 1fr)
+          grid-template-columns: 1.12fr 1fr
+          grid-template-rows: 400px minmax(0, 1fr) 156px
           grid-template-areas: |
             "hero     media"
-            "forecast tiles"
+            "forecast media"
+            "forecast lights"
           grid-gap: 18px
-          padding: 22px
-          height: calc(100vh - 44px)
+          padding: 24px
+          height: calc(100vh - 48px)
           mediaquery:
             "(max-width: 900px)":
               grid-template-columns: 1fr
-              grid-template-rows: 380px 420px 340px 300px
+              grid-template-rows: 380px 560px 156px 340px
               grid-template-areas: |
                 "hero"
                 "media"
-                "tiles"
+                "lights"
                 "forecast"
               height: auto
         cards:
           - type: custom:panel-hero-card
             weather: weather.home
             location: Mumbai
+            appearance: input_select.panel_appearance
+            more: /dashboard-panel/more
             delay: 0
             view_layout: { grid-area: hero }
 
           - type: custom:panel-media-card
             entity: media_player.spotify
-            delay: 90
+            delay: 60
             view_layout: { grid-area: media }
 
           - type: custom:panel-forecast-card
             weather: weather.home
             hours: 7
             days: 4
-            delay: 160
+            delay: 120
             view_layout: { grid-area: forecast }
 
-          - type: custom:panel-tiles-card
-            columns: 4
-            delay: 220
-            view_layout: { grid-area: tiles }
-            tiles:
+          # "Lights >" opens the Lights sheet (scenes + all lamps). Tap a lamp = on/off, hold = brightness/colour.
+          # A scene shows as active when every listed light matches [state, brightness %, kelvin].
+          - type: custom:panel-lights-card
+            delay: 180
+            view_layout: { grid-area: lights }
+            lights:
               - { entity: light.wiz_rgbw_tunable_e25658, name: Colour Lamp, icon: "mdi:lamp" }
               - { entity: light.wiz_tunable_white_bc598e, name: White Lamp, icon: "mdi:ceiling-light" }
-              - { entity: script.panel_scene_relax, name: Relax, icon: "mdi:sofa-outline", subtitle: Scene }
-              - { entity: script.panel_scene_focus, name: Focus, icon: "mdi:lightbulb-on-outline", subtitle: Scene }
-              - { entity: script.panel_scene_night, name: Night, icon: "mdi:weather-night", subtitle: Scene }
-              - { entity: script.panel_all_off, name: All Off, icon: "mdi:power", subtitle: Lights }
-              - { entity: sun.sun, name: Sunrise, icon: "mdi:weather-sunset-up" }
-              - { name: More, icon: "mdi:dots-horizontal", subtitle: Rooms & more, navigation_path: /dashboard-panel/more }
+            scenes:
+              - entity: script.panel_scene_relax
+                name: Relax
+                icon: mdi:sofa-outline
+                match: { light.wiz_rgbw_tunable_e25658: [on, 45, 3000], light.wiz_tunable_white_bc598e: [on, 45, 3000] }
+              - entity: script.panel_scene_focus
+                name: Focus
+                icon: mdi:lightbulb-on-outline
+                match: { light.wiz_rgbw_tunable_e25658: [on, 100, 5000], light.wiz_tunable_white_bc598e: [on, 100, 5000] }
+              - entity: script.panel_scene_night
+                name: Night
+                icon: mdi:weather-night
+                match: { light.wiz_rgbw_tunable_e25658: [on, 8, 2200], light.wiz_tunable_white_bc598e: [off] }
+              - { entity: script.panel_all_off, name: All Off, icon: "mdi:power" }
 
           - type: custom:panel-ambient-card
             idle_seconds: 120
@@ -97,3 +109,5 @@ views:
             entity: weather.home
           - type: tile
             entity: automation.panel_light_dark_theme_follows_the_sun
+          - type: tile
+            entity: input_select.panel_appearance

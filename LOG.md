@@ -206,3 +206,26 @@ adb shell su -mm -c 'touch /data/adb/ha/disable; pkill -f "[v]env/bin/hass"; /da
   - `dashboards/panel.yaml`: 1280×800 grid; kiosk-mode `kiosk: true` (escape hatch: `?disable_km`).
 - Gotchas fixed: panel views force `--ha-card-border-radius: 0` (so the radius is a literal in card-mod); layout-card height is content-box (`calc(100vh - 44px)`).
 - Screenshots: `screens/dash-v1-dark.jpg`, `screens/dash-v1-light.jpg` (1280×800 preview in Mac Chrome).
+
+---
+
+## 2026-12-02 — Phase 4b: Apple-grade redesign (panel v3.0.1)
+Design rules and sources are in `DESIGN.md` (HIG Motion/Materials/Sheets/Dark Mode/Layout/Sliders, WWDC23 *Animate with springs*, HomeView).
+- **Main page is calm:** date + clock (rolling digits) + weather now, forecast, Now Playing, and a "Lights ›" section with the 2 lamp tiles. **The scene tiles (Relax/Focus/Night/All Off) moved off the main page.**
+- **Lights sheet** (tap "Lights ›"): a Scenes row (a scene shows as active when the lamps match its target, configured with `match:` in `dashboards/panel.yaml`) plus every lamp. The › on a lamp pushes the lamp controls inside the same sheet (Back chevron, one sheet at a time).
+- **Lamp tiles:** tap = on/off, hold = controls sheet (brightness pill that fills with the lamp's real colour, white temperature, colour, Turn Off).
+- **Settings sheet** (⋯ next to the date, or long-press the clock): Appearance **Automatic**/Light/Dark (`input_select.panel_appearance`, read by the theme automation), Brightness (shown only if the Phase 4c `input_select.panel_backlight_override` exists), Idle Screen 1/2/5 min/Never, Dim at Night (idle face), Show Idle Screen Now, More (secondary page).
+  The idle delay and Dim at Night are stored per device in localStorage.
+- **Now Playing:** bigger artwork, prev/play/next, a gesture volume slider, and a route button that opens a "Play On" sheet (Spotify Connect devices). The device chips and shuffle/repeat are gone from the main page.
+- **Motion:** springs defined by duration + bounce and compiled to CSS `linear()` at load (`--spring-smooth|snappy|sheet|bouncy`, `--dur-*`).
+  The sheet zooms out of its source element, can be swiped down to dismiss (follows the finger, velocity decides), and pushes pages iOS-style. Sliders rubber-band.
+  Only transform/opacity animate, and everything uses transitions so it can be interrupted. `prefers-reduced-motion` switches to crossfades.
+- **Performance:** backdrop-filter layers on the main page went from 11 to 4. The scrim no longer uses a full-screen blur (it's a 35 % dim).
+  The continuous 20-min drift animation on every card is replaced by a **discrete ±3 px pixel shift every 3 min**. The ambient blobs pause while hidden.
+- **Night:** the CSS night veil was dropped because the backlight is dimmed in hardware by Phase 4c (`packages/kiosk.yaml`). The idle face still softens from 23:00 to 06:00.
+- Files: `www/panel/panel.js` (v3.0.1: new `panel-lights-card`, `panel-tiles-card` removed), `dashboards/panel.yaml` (new grid: hero/media/forecast/lights), `themes/panel.yaml` (`panel-sheet-*` tokens: light material in Panel Light, elevated dark in Panel Dark), `packages/panel.yaml` (`input_select.panel_appearance` + automation trigger/template), `configuration.yaml` (`?v=3.0.1`).
+- Screenshots (1280×800): `screens/v3-main-dark.jpg`, `v3-main-light.jpg`, `v3-lights-sheet.jpg`, `v3-lights-sheet-light.jpg`, `v3-light-controls.jpg`, `v3-settings-sheet.jpg`, `v3-ambient-night.jpg`.
+  They were captured in Mac Chrome through a 1280×800 same-origin iframe, because the shared Chrome window couldn't be resized to an 800 px viewport.
+- **Undo:** `git revert` the Phase 4b commit (or `git checkout 5a4e5b7 -- ha-config/www ha-config/dashboards ha-config/themes ha-config/packages/panel.yaml`), set `?v=` back to `2.0.2`, then `tools/deploy-config restart`.
+  On-device backups taken before each deploy: `/data/adb/ha/config-backups/config-20261202-032237.tgz` (before v3.0.0) and `config-20261202-032535.tgz` (before v3.0.1).
+  If you restore one of these, keep the Phase 4c kiosk/auth changes in mind, since those were deployed from the same tree.

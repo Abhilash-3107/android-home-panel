@@ -1,4 +1,4 @@
-# Panel package: friendly names, light scenes, automatic light/dark theme.
+# Panel package: friendly names, light scenes, automatic light/dark theme (+ override from the panel Settings sheet).
 
 homeassistant:
   customize:
@@ -43,6 +43,12 @@ script:
         target: { entity_id: all }
         data: { transition: 1 }
 
+input_select:
+  panel_appearance:
+    name: Panel appearance
+    icon: mdi:theme-light-dark
+    options: [Automatic, Light, Dark]
+
 automation:
   - id: panel_theme_auto
     alias: "Panel: light/dark theme follows the sun"
@@ -52,7 +58,11 @@ automation:
         event: start
       - trigger: state
         entity_id: sun.sun
+      - trigger: state
+        entity_id: input_select.panel_appearance
     actions:
       - action: frontend.set_theme
         data:
-          name: "{{ 'Panel Dark' if is_state('sun.sun', 'below_horizon') else 'Panel Light' }}"
+          name: >-
+            {% set m = states('input_select.panel_appearance') %}
+            {{ 'Panel Dark' if m == 'Dark' or (m != 'Light' and is_state('sun.sun', 'below_horizon')) else 'Panel Light' }}
