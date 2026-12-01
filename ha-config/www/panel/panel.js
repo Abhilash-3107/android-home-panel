@@ -12,7 +12,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "3.0.1";
+const PANEL_VERSION = "3.0.2";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -748,7 +748,24 @@ class PanelLightsCard extends PanelBase {
 class PanelMediaCard extends PanelBase {
   _onConnect() { clearInterval(this._t); this._t = setInterval(() => this._progress(), 1000); }
   _onDisconnect() { clearInterval(this._t); }
-  _svc(s, d = {}) { haptic(); this._hass.callService("media_player", s, { entity_id: this._config.entity, ...d }); }
+  // notifyOnError=false: Spotify rejections (e.g. 403 "Restriction violated") are handled here instead of HA's raw error toast.
+  _svc(s, d = {}, onFail, quiet) {
+    if (!quiet) haptic();
+    return Promise.resolve(this._hass.callService("media_player", s, { entity_id: this._config.entity, ...d }, undefined, false))
+      .catch((e) => { console.warn("panel: media", s, e); onFail ? onFail(e) : this._flash("Spotify couldn’t do that right now"); });
+  }
+  // Apple behaviour: ⏮ restarts the song if >3 s in (or if there is no previous track in this context).
+  _prev() {
+    const p = this._pos(this._st?.attributes || {}) ?? 0;
+    if (p > 3) return this._svc("media_seek", { seek_position: 0 });
+    return this._svc("media_previous_track", {}, () => this._svc("media_seek", { seek_position: 0 }, () => this._flash("Nothing to go back to"), true));
+  }
+  _flash(msg) {
+    const el = this._root.querySelector(".cap .on"); if (!el) return;
+    clearTimeout(this._flashT); if (this._flashPrev === undefined) this._flashPrev = el.textContent;
+    el.textContent = msg; el.classList.add("swap");
+    this._flashT = setTimeout(() => { el.textContent = this._flashPrev; this._flashPrev = undefined; el.classList.remove("swap"); }, 2600);
+  }
   _build() {
     this._root.innerHTML = `<style>${HOST}${GLASS}
       .glass { height:100%; box-sizing:border-box; padding: 22px 24px 20px; display:flex; flex-direction:column; }
@@ -808,7 +825,7 @@ class PanelMediaCard extends PanelBase {
     </div>`;
     const $ = (s) => this._root.querySelector(s);
     this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () =>
-      ({ play: () => this._svc("media_play_pause"), prev: () => this._svc("media_previous_track"), next: () => this._svc("media_next_track") })[b.dataset.a]()));
+      ({ play: () => this._svc("media_play_pause"), prev: () => this._prev(), next: () => this._svc("media_next_track") })[b.dataset.a]()));
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
     this._vol = 0;
     const showVol = (v) => { this._vol = v; $(".vf").style.transform = `scaleX(${v / 100})`; };
@@ -837,7 +854,7 @@ class PanelMediaCard extends PanelBase {
     const playing = st?.state === "playing", active = st && !["off", "idle", "unavailable", "standby"].includes(st.state);
     const hl = playing ? "Now Playing" : active ? "Paused" : "Spotify";
     if ($(".hl").textContent !== hl) $(".hl").textContent = hl;
-    $(".on").textContent = active && a.source ? `· ${a.source}` : "";
+    { const cap = active && a.source ? `· ${a.source}` : ""; if (this._flashPrev !== undefined) this._flashPrev = cap; else $(".on").textContent = cap; }
     $(".play ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
     $(".art").classList.toggle("paused", !playing);
     for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
