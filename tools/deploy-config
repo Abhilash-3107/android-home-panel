@@ -1,0 +1,38 @@
+#!/bin/bash
+# Deploy ~/tablet-panel/ha-config/ into the tablet's HA config dir, validate, then restart or reload.
+# usage: tools/deploy-config [restart|reload|none]   (default: restart)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ACTION=${1:-restart}
+CFG=/data/debian/home/homeassistant/.homeassistant
+TS=$(date +%Y%m%d-%H%M%S)
+
+COPYFILE_DISABLE=1 tar -C ha-config -czf /tmp/ha-config.tgz --exclude='.DS_Store' .
+adb push /tmp/ha-config.tgz /data/local/tmp/ha-config.tgz >/dev/null
+rm -f /tmp/ha-config.tgz
+
+adb shell "su -mm -c '
+set -e
+mkdir -p /data/adb/ha/config-backups
+tar -C $CFG -czf /data/adb/ha/config-backups/config-$TS.tgz --exclude=home-assistant_v2.db* --exclude=*.log* --exclude=www/community --exclude=tts .
+ls -1t /data/adb/ha/config-backups/ | tail -n +11 | while read f; do rm -f /data/adb/ha/config-backups/\$f; done
+/data/adb/magisk/busybox tar -xzf /data/local/tmp/ha-config.tgz -C $CFG
+rm /data/local/tmp/ha-config.tgz
+chown -R 8123:8123 $CFG
+'"
+echo "deployed (backup: /data/adb/ha/config-backups/config-$TS.tgz)"
+
+echo "checking config..."
+RC=$(adb shell "su -mm -c '/data/adb/ha/ha-chroot.sh run runuser -u homeassistant -- /usr/bin/env HOME=/home/homeassistant /usr/local/bin/bt-guard /home/homeassistant/venv/bin/hass --script check_config -c /home/homeassistant/.homeassistant > /data/debian/tmp/ha-check.txt 2>&1; echo \$?'" | tr -d '\r')
+adb shell "su -c 'cat /data/debian/tmp/ha-check.txt'" > /tmp/ha-check.txt
+if [ "$RC" != "0" ]; then
+  grep -vE "^\s*$" /tmp/ha-check.txt | tail -25
+  echo "CONFIG CHECK FAILED: not restarting. Restore with: adb shell su -c 'tar -xzf /data/adb/ha/config-backups/config-$TS.tgz -C $CFG'"
+  exit 1
+fi
+echo "config OK"
+case "$ACTION" in
+  restart) tools/ha POST /api/services/homeassistant/restart '{}' >/dev/null || true; echo "restart requested" ;;
+  reload)  tools/ha POST /api/services/homeassistant/reload_all '{}' >/dev/null; echo "reloaded" ;;
+  none) ;;
+esac

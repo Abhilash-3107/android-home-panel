@@ -1,0 +1,58 @@
+# Panel package: friendly names, light scenes, automatic light/dark theme.
+
+homeassistant:
+  customize:
+    light.wiz_rgbw_tunable_e25658:
+      friendly_name: Colour Lamp
+    light.wiz_tunable_white_bc598e:
+      friendly_name: White Lamp
+
+script:
+  panel_scene_relax:
+    alias: Relax
+    icon: mdi:sofa-outline
+    sequence:
+      - action: light.turn_on
+        target: { entity_id: [light.wiz_rgbw_tunable_e25658, light.wiz_tunable_white_bc598e] }
+        data: { color_temp_kelvin: 3000, brightness_pct: 45, transition: 1 }
+
+  panel_scene_focus:
+    alias: Focus
+    icon: mdi:lightbulb-on-outline
+    sequence:
+      - action: light.turn_on
+        target: { entity_id: [light.wiz_rgbw_tunable_e25658, light.wiz_tunable_white_bc598e] }
+        data: { color_temp_kelvin: 5000, brightness_pct: 100, transition: 1 }
+
+  panel_scene_night:
+    alias: Night
+    icon: mdi:weather-night
+    sequence:
+      - action: light.turn_off
+        target: { entity_id: light.wiz_tunable_white_bc598e }
+        data: { transition: 1 }
+      - action: light.turn_on
+        target: { entity_id: light.wiz_rgbw_tunable_e25658 }
+        data: { color_temp_kelvin: 2200, brightness_pct: 8, transition: 1 }
+
+  panel_all_off:
+    alias: All off
+    icon: mdi:power
+    sequence:
+      - action: light.turn_off
+        target: { entity_id: all }
+        data: { transition: 1 }
+
+automation:
+  - id: panel_theme_auto
+    alias: "Panel: light/dark theme follows the sun"
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: sun.sun
+    actions:
+      - action: frontend.set_theme
+        data:
+          name: "{{ 'Panel Dark' if is_state('sun.sun', 'below_horizon') else 'Panel Light' }}"

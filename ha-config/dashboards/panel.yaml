@@ -1,0 +1,144 @@
+# Home panel dashboard (YAML mode). Viewport on the SM-X210 in landscape: 1280 x 800 CSS px.
+# Admin escape hatch: append ?disable_km to the URL to show HA's header/sidebar.
+kiosk_mode:
+  kiosk: true
+
+title: Panel
+views:
+  - title: Home
+    path: home
+    type: panel
+    cards:
+      - type: custom:layout-card
+        layout_type: custom:grid-layout
+        layout:
+          grid-template-columns: 1.3fr 1fr 1fr
+          grid-template-rows: 268px minmax(0, 1fr) auto
+          grid-template-areas: |
+            "hero     hero   media"
+            "forecast lights media"
+            "chips    chips  chips"
+          grid-gap: 18px
+          padding: 22px
+          height: calc(100vh - 44px)
+          mediaquery:
+            "(max-width: 900px)":
+              grid-template-columns: 1fr 1fr
+              grid-template-rows: auto auto auto auto
+              grid-template-areas: |
+                "hero  hero"
+                "media lights"
+                "media forecast"
+                "chips chips"
+              height: auto
+        cards:
+          - type: custom:panel-hero-card
+            weather: weather.home
+            location: Mumbai
+            view_layout: { grid-area: hero }
+
+          - type: custom:panel-forecast-card
+            weather: weather.home
+            hours: 7
+            days: 5
+            view_layout: { grid-area: forecast }
+
+          - type: vertical-stack
+            view_layout: { grid-area: lights }
+            cards:
+              - type: custom:mushroom-title-card
+                title: Lights
+                subtitle: >-
+                  {% set on = states.light | selectattr('state','eq','on') | list | count %}
+                  {{ 'All off' if on == 0 else (on ~ ' on') }}
+                card_mod:
+                  style: |
+                    ha-card { padding: 4px 6px 0 !important; backdrop-filter: none !important; }
+              - type: custom:mushroom-light-card
+                entity: light.wiz_rgbw_tunable_e25658
+                name: Colour Lamp
+                icon: mdi:lamp
+                use_light_color: true
+                show_brightness_control: true
+                show_color_temp_control: true
+                show_color_control: true
+                collapsible_controls: false
+              - type: custom:mushroom-light-card
+                entity: light.wiz_tunable_white_bc598e
+                name: White Lamp
+                icon: mdi:ceiling-light
+                use_light_color: true
+                show_brightness_control: true
+                show_color_temp_control: true
+                collapsible_controls: false
+
+          - type: custom:panel-media-card
+            entity: media_player.spotify
+            view_layout: { grid-area: media }
+
+          - type: custom:mushroom-chips-card
+            view_layout: { grid-area: chips }
+            alignment: justify
+            chips:
+              - type: entity
+                entity: script.panel_scene_relax
+                icon: mdi:sofa-outline
+                icon_color: amber
+                content_info: name
+                tap_action: { action: toggle }
+              - type: entity
+                entity: script.panel_scene_focus
+                icon: mdi:lightbulb-on-outline
+                icon_color: blue
+                content_info: name
+                tap_action: { action: toggle }
+              - type: entity
+                entity: script.panel_scene_night
+                icon: mdi:weather-night
+                icon_color: indigo
+                content_info: name
+                tap_action: { action: toggle }
+              - type: entity
+                entity: script.panel_all_off
+                icon: mdi:power
+                icon_color: red
+                content_info: name
+                tap_action: { action: toggle }
+              - type: template
+                icon: >-
+                  {{ 'mdi:weather-sunset-down' if is_state('sun.sun','above_horizon') else 'mdi:weather-sunset-up' }}
+                icon_color: orange
+                content: >-
+                  {% if is_state('sun.sun','above_horizon') %}Sunset {{ as_timestamp(state_attr('sun.sun','next_setting')) | timestamp_custom('%-I:%M %p') }}
+                  {% else %}Sunrise {{ as_timestamp(state_attr('sun.sun','next_rising')) | timestamp_custom('%-I:%M %p') }}{% endif %}
+              - type: template
+                icon: mdi:view-grid-outline
+                content: More
+                tap_action: { action: navigate, navigation_path: /dashboard-panel/more }
+
+  - title: More
+    path: more
+    type: panel
+    cards:
+      - type: custom:layout-card
+        layout_type: custom:grid-layout
+        layout:
+          grid-template-columns: repeat(3, 1fr)
+          grid-template-rows: auto
+          grid-gap: 18px
+          padding: 22px
+        cards:
+          - type: custom:mushroom-chips-card
+            view_layout: { grid-column: 1 / -1 }
+            chips:
+              - type: back
+          - type: custom:mushroom-title-card
+            title: More
+            subtitle: Calendar, automations and new devices will live here
+            view_layout: { grid-column: 1 / -1 }
+          - type: tile
+            entity: sun.sun
+          - type: tile
+            entity: weather.home
+          - type: tile
+            entity: automation.panel_light_dark_theme_follows_the_sun
