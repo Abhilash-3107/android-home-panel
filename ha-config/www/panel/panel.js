@@ -1,8 +1,12 @@
 /*
  * Home panel frontend module v3 — Apple-grade wall panel (loaded via frontend.extra_module_url). Rules: ~/Projects/tablet-panel/DESIGN.md
  *
- *  custom:panel-hero-card      clock (rolling digits), date, weather now; ⋯ / long-press clock = Settings sheet
- *  custom:panel-forecast-card  glass card: hourly strip + daily range bars
+ *  custom:panel-hero-card      date + clock (rolling digits) on the wallpaper; ⋯ / long-press clock = Settings sheet
+ *  custom:panel-forecast-card  weather widget: now (location, temp, condition, H/L) + hourly + next days; tap = Weather sheet
+ *
+ * v4 (Phase 5, HIG polish — docs/HIG-AUDIT.md): light appearance = light glass + dark ink via --card-* tokens,
+ * weather consolidated into one widget, quiet route button, consistent filled icons, skeleton loading,
+ * Reduce Transparency / Increase Contrast support.
  *  custom:panel-media-card     Now Playing: artwork, progress, transport, volume + "Play On" route button
  *  custom:panel-lights-card    "Lights ›" section (opens Lights sheet with scenes) + lamp tiles (tap = toggle, hold = controls)
  *  custom:panel-ambient-card   invisible; idle "Flow" face, pixel shift
@@ -16,7 +20,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "3.2.1";
+const PANEL_VERSION = "4.0.3";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -58,19 +62,26 @@ const Prefs = {
   set(k, v) { try { const o = JSON.parse(localStorage.getItem("panel.prefs") || "{}"); o[k] = v; localStorage.setItem("panel.prefs", JSON.stringify(o)); } catch (_) { this.d[k] = v; } Ambient.kick(); Veil.update(); },
 };
 
+// Weather glyph tints are theme tokens (--wx-*): pale tints on dark glass, Apple system colours on light glass.
+const WXC = { sun: "#fde047", partly: "#fde68a", moon: "#c7d2fe", cloud: "#e5e7eb", rain: "#7dd3fc", storm: "#fde047", snow: "#e0f2fe", alert: "#fca5a5" };
+const wxc = (k) => `var(--wx-${k}, ${WXC[k]})`;
 const WX = {
-  "clear-night": ["mdi:weather-night", "#c7d2fe"], cloudy: ["mdi:weather-cloudy", "#e5e7eb"],
-  exceptional: ["mdi:alert-circle-outline", "#fca5a5"], fog: ["mdi:weather-fog", "#e5e7eb"],
-  hail: ["mdi:weather-hail", "#bae6fd"], lightning: ["mdi:weather-lightning", "#fde047"],
-  "lightning-rainy": ["mdi:weather-lightning-rainy", "#fde047"], partlycloudy: ["mdi:weather-partly-cloudy", "#fde68a"],
-  pouring: ["mdi:weather-pouring", "#7dd3fc"], rainy: ["mdi:weather-rainy", "#7dd3fc"], snowy: ["mdi:weather-snowy", "#f0f9ff"],
-  "snowy-rainy": ["mdi:weather-snowy-rainy", "#e0f2fe"], sunny: ["mdi:weather-sunny", "#fde047"],
-  windy: ["mdi:weather-windy", "#e5e7eb"], "windy-variant": ["mdi:weather-windy-variant", "#e5e7eb"],
+  "clear-night": ["mdi:weather-night", wxc("moon")], cloudy: ["mdi:weather-cloudy", wxc("cloud")],
+  exceptional: ["mdi:alert-circle-outline", wxc("alert")], fog: ["mdi:weather-fog", wxc("cloud")],
+  hail: ["mdi:weather-hail", wxc("snow")], lightning: ["mdi:weather-lightning", wxc("storm")],
+  "lightning-rainy": ["mdi:weather-lightning-rainy", wxc("storm")], partlycloudy: ["mdi:weather-partly-cloudy", wxc("partly")],
+  pouring: ["mdi:weather-pouring", wxc("rain")], rainy: ["mdi:weather-rainy", wxc("rain")], snowy: ["mdi:weather-snowy", wxc("snow")],
+  "snowy-rainy": ["mdi:weather-snowy-rainy", wxc("snow")], sunny: ["mdi:weather-sunny", wxc("sun")],
+  windy: ["mdi:weather-windy", wxc("cloud")], "windy-variant": ["mdi:weather-windy-variant", wxc("cloud")],
 };
 const COND = { "clear-night": "Clear", cloudy: "Cloudy", exceptional: "Alert", fog: "Fog", hail: "Hail", lightning: "Thunderstorms",
   "lightning-rainy": "Thunderstorms", partlycloudy: "Partly Cloudy", pouring: "Heavy Rain", rainy: "Rain", snowy: "Snow",
   "snowy-rainy": "Sleet", sunny: "Sunny", windy: "Windy", "windy-variant": "Windy" };
-const wxIcon = (c, night) => (night && c === "partlycloudy" ? ["mdi:weather-night-partly-cloudy", "#c7d2fe"] : night && c === "sunny" ? WX["clear-night"] : WX[c] || WX.cloudy);
+const wxIcon = (c, night) => (night && c === "partlycloudy" ? ["mdi:weather-night-partly-cloudy", wxc("moon")] : night && c === "sunny" ? WX["clear-night"] : WX[c] || WX.cloudy);
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const uvLabel = (u) => (u == null ? "" : u < 3 ? "Low" : u < 6 ? "Moderate" : u < 8 ? "High" : u < 11 ? "Very High" : "Extreme");
+const dayName = (d, i) => (i === 0 && new Date(d).toDateString() === new Date().toDateString() ? "Today" : new Date(d).toLocaleDateString("en-GB", { weekday: "short" }));
+const hourName = (d, i, h24) => (i === 0 ? "Now" : new Date(d).toLocaleTimeString("en-GB", { hour: "numeric", hour12: !h24 }).replace(" ", "").toLowerCase());
 
 const FC = new Map();
 function subscribeForecast(hass, entity, type, cb) {
@@ -161,14 +172,22 @@ function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300 }) 
 }
 
 /* ---------- shared CSS ---------- */
+/* Regular Liquid Glass for the widget-like cards (HIG Materials: regular variant for text-heavy components).
+   Text on it uses the --card-* tokens: white on dark glass, near-black on light glass (Panel Light), so both
+   appearances meet 4.5:1. Rim light = 1px inner border, brighter on the top edge, plus a faint diagonal sheen. */
 const GLASS = `
-  .glass { position:relative; border-radius: var(--panel-radius, 26px); overflow:hidden; isolation:isolate;
+  .glass { position:relative; border-radius: var(--panel-radius, 26px); overflow:hidden; isolation:isolate; box-sizing:border-box;
+    color: var(--card-fg, #fff); --muted: var(--card-fg-2, rgba(255,255,255,.66));
     background: var(--glass-bg, rgba(255,255,255,.14));
     backdrop-filter: blur(30px) saturate(170%); -webkit-backdrop-filter: blur(30px) saturate(170%);
-    border: 1px solid var(--glass-border, rgba(255,255,255,.22));
-    box-shadow: inset 0 1px 0 var(--glass-hi, rgba(255,255,255,.35)), 0 10px 30px var(--glass-shadow, rgba(0,0,0,.18)); }
+    box-shadow: inset 0 0 0 1px var(--glass-border, rgba(255,255,255,.14)), inset 0 1px 0 var(--glass-hi, rgba(255,255,255,.3)),
+                0 10px 30px var(--glass-shadow, rgba(0,0,0,.18)); }
   .glass::before { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; z-index:-1;
-    background: linear-gradient(150deg, rgba(255,255,255,.16) 0%, rgba(255,255,255,0) 34%, rgba(255,255,255,0) 74%, rgba(255,255,255,.06) 100%); }
+    background: linear-gradient(150deg, var(--glass-sheen, rgba(255,255,255,.12)) 0%, rgba(255,255,255,0) 34%, rgba(255,255,255,0) 74%, rgba(255,255,255,.05) 100%); }
+  .glass .muted { color: var(--muted); }
+  /* Reduce transparency / Increase contrast (HIG Accessibility, Materials): opaque surface, stronger secondary text */
+  @media (prefers-reduced-transparency: reduce) { .glass { background: var(--glass-solid, #24243a); backdrop-filter:none; -webkit-backdrop-filter:none; } }
+  @media (prefers-contrast: more) { .glass { --muted: var(--card-fg, #fff); box-shadow: inset 0 0 0 1.5px var(--card-fg-3, rgba(255,255,255,.4)); } }
 `;
 const BASE = `
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; text-align: inherit; }
@@ -192,24 +211,26 @@ const TILE_CSS = `
   .lamp { position:relative; display:flex; align-items:center; gap: 14px; box-sizing:border-box; padding: 0 16px; min-height: 88px; width:100%;
           border-radius: 24px; user-select:none; -webkit-user-select:none; touch-action: manipulation; }
   .lamp.flat { background: var(--sh-fill, rgba(255,255,255,.1)); }
-  .lamp.on { background: rgba(255,255,255,.94); color: #1d1d1f; }
+  .lamp.on { background: rgba(255,255,255,.96); color: #1d1d1f; --muted: rgba(29,29,31,.62); }
+  .lamp.na { opacity: .5; }
   .lamp .ic { width: 52px; height: 52px; flex-shrink:0; border-radius: 26px; display:flex; align-items:center; justify-content:center;
-              background: rgba(255,255,255,.16); transition: background-color .4s var(--ease-out), color .4s var(--ease-out); }
+              background: var(--card-fill-2, rgba(255,255,255,.16)); transition: background-color .4s var(--ease-out), color .4s var(--ease-out); }
   .lamp.flat:not(.on) .ic { background: var(--sh-fill-2, rgba(255,255,255,.14)); }
   .lamp .ic ha-icon { --mdc-icon-size: 28px; }
   .lamp.on .ic { background: var(--lc, #ffcc4d); color: #1d1d1f; }
   .lamp .tx { min-width:0; flex:1; }
   .lamp .nm { font-size: 17px; font-weight: 600; letter-spacing: -.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .lamp .st { font-size: 15px; font-weight: 500; opacity: .66; margin-top: 2px; }
+  .lamp .st { font-size: 15px; font-weight: 500; color: var(--muted, rgba(255,255,255,.66)); margin-top: 2px; }
+  .lamp.flat .st { color: var(--sh-fg-2); } .lamp.flat.on .st { color: rgba(29,29,31,.62); }
   .lamp .more { width: 44px; height: 44px; margin-right: -8px; border-radius: 22px; display:flex; align-items:center; justify-content:center; opacity:.55; }
   .lamp .more ha-icon { --mdc-icon-size: 22px; }
   .lamp.withbar { flex-direction:column; align-items:stretch; justify-content:center; gap: 8px; padding: 12px 16px 10px; }
   .lamp .row { display:flex; align-items:center; gap: 14px; min-width:0; }
   .lamp .bri { height: 30px; display:flex; align-items:center; touch-action:none; cursor:pointer; }
-  .lamp .bt { width:100%; height: 10px; border-radius: 5px; background: rgba(255,255,255,.2); overflow:hidden; transition: transform var(--dur-snappy) var(--spring-snappy); }
+  .lamp .bt { width:100%; height: 10px; border-radius: 5px; background: var(--card-fill, rgba(255,255,255,.2)); overflow:hidden; transition: transform var(--dur-snappy) var(--spring-snappy); }
   .lamp.on .bt { background: rgba(0,0,0,.1); }
   .lamp .bri.drag .bt { transform: scaleY(1.6); }
-  .lamp .bf { height:100%; width:100%; transform-origin: 0 50%; transform: scaleX(0); background: rgba(255,255,255,.75); transition: transform var(--dur-smooth) var(--spring-smooth); }
+  .lamp .bf { height:100%; width:100%; transform-origin: 0 50%; transform: scaleX(0); background: var(--card-strong, rgba(255,255,255,.75)); transition: transform var(--dur-smooth) var(--spring-smooth); }
   .lamp.on .bf { background: var(--lc, #ffcc4d); filter: saturate(1.25) brightness(.92); }
   .lamp .bri.drag .bf { transition: none; }
   .lamp.withbar:has(.bri:active) { transform: none !important; }
@@ -251,6 +272,8 @@ function lampTile({ entity, name, icon }, { flat = false, more = false, bar = fa
     const st = hass.states[entity];
     const on = st?.state === "on";
     if (Date.now() > pendingUntil || on === el.classList.contains("on")) { pendingUntil = 0; el.classList.toggle("on", on); }
+    el.classList.toggle("na", !st || st.state === "unavailable");
+    el.setAttribute("aria-pressed", String(el.classList.contains("on")));
     el.style.setProperty("--lc", on ? lightColor(st) : "transparent");
     const s = el.querySelector(".st"), t = lightStatus(st);
     if (s.textContent !== t) s.textContent = t;
@@ -369,6 +392,35 @@ const SHEET_CSS = `
   .sw2.on { background: #34c759; }
   .sw2.on::after { transform: translateX(25px); }
   .ver { text-align:center; font-size: 12px; color: var(--sh-fg-3); margin-top: 22px; }
+  .sub:empty { visibility:hidden; }
+  /* weather sheet */
+  .wnow { text-align:center; margin: -4px 0 6px; }
+  .wnow .tp { font-size: 76px; font-weight: 200; letter-spacing: -3px; line-height: 1; margin-left: 18px; }
+  .wnow .cd { font-size: 20px; font-weight: 600; margin-top: 6px; }
+  .wnow .hl { font-size: 17px; font-weight: 500; color: var(--sh-fg-2); margin-top: 3px; }
+  .hscroll { display:flex; gap: 4px; overflow-x:auto; overscroll-behavior: contain; touch-action: pan-x; scrollbar-width:none; padding: 0 12px; }
+  .hscroll::-webkit-scrollbar { display:none; }
+  .wcard { background: var(--sh-group); border-radius: 20px; padding: 14px 18px; }
+  .hc { flex: 0 0 60px; display:flex; flex-direction:column; align-items:center; gap: 4px; }
+  .hc .l { font-size: 15px; font-weight: 600; color: var(--sh-fg-2); } .hc:first-child .l { color: var(--sh-fg); }
+  .hc ha-icon { --mdc-icon-size: 28px; }
+  .hc .p { font-size: 13px; font-weight: 700; color: var(--wx-rain, #7dd3fc); height: 15px; }
+  .hc .t { font-size: 19px; font-weight: 600; }
+  .dr { display:grid; grid-template-columns: 64px 30px 42px 1fr 42px; align-items:center; gap: 12px; height: 50px; position:relative; }
+  .dr + .dr::before { content:""; position:absolute; top:0; left:0; right:0; height:1px; background: var(--sh-sep); transform: scaleY(.5); }
+  .dr .n { font-size: 17px; font-weight: 600; } .dr ha-icon { --mdc-icon-size: 26px; }
+  .dr .lo { font-size: 17px; font-weight: 600; color: var(--sh-fg-2); text-align:right; } .dr .hi { font-size: 17px; font-weight: 600; }
+  .rbar { position:relative; height: 6px; border-radius: 3px; background: var(--sh-fill); overflow:hidden; }
+  .rbar i { position:absolute; top:0; bottom:0; border-radius: 3px; background: var(--wx-range, linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c)); }
+  .tiles { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tile { background: var(--sh-group); border-radius: 20px; padding: 14px 18px 16px; }
+  .tile .k { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--sh-fg-2); display:flex; align-items:center; gap: 6px; }
+  .tile .k ha-icon { --mdc-icon-size: 16px; }
+  .tile .v { font-size: 28px; font-weight: 600; letter-spacing: -.5px; margin-top: 8px; }
+  .tile .s { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); margin-top: 2px; }
+  .sk { background: var(--sh-fill); border-radius: 8px; }
+  .attr { font-size: 12px; color: var(--sh-fg-3); text-align:center; margin-top: 18px; }
+  @media (prefers-reduced-transparency: reduce) { .sheet { background: var(--panel-sheet-solid, #1c1c1e); backdrop-filter:none; -webkit-backdrop-filter:none; } }
   @media (prefers-reduced-motion: reduce) {
     .sheet { transform: none !important; transition: opacity .25s ease; }
     .page { transition: opacity .25s ease; } .page.right, .page.left { transform: none; opacity: 0; }
@@ -435,7 +487,8 @@ const Pages = {
     return { title: p.name || a.friendly_name, h: 620, el, sync(hass) {
       const st = hass.states[p.entity]; if (!st) return;
       const on = st.state === "on", sa = st.attributes;
-      $(".sub").textContent = st.state === "unavailable" ? "No Response" : on ? (sa.color_mode === "color_temp" ? `${sa.color_temp_kelvin} K` : "Colour") : "Off";
+      // the big value already says "Off": the subtitle only adds information (white temperature / colour / no response)
+      $(".sub").textContent = st.state === "unavailable" ? "No Response" : on ? (sa.color_mode === "color_temp" ? `${sa.color_temp_kelvin} K` : "Colour") : "";
       $(".pill").style.setProperty("--lc", on ? lightColor(st) : "#fff");
       if (!dragging) show(briPct(st));
       $(".pw").classList.toggle("on", on); $(".pw span").textContent = on ? "Turn Off" : "Turn On";
@@ -490,6 +543,58 @@ const Pages = {
     } };
   },
 
+  /* Weather: the detail behind the main-page weather widget (HIG Widgets: tapping opens the app at the relevant place;
+     Charting data: keep the glance simple, let people choose when they want detail). Now, 24 h, all days, conditions. */
+  weather(p) {
+    const el = document.createElement("div"), h24 = !!p.hour24;
+    el.innerHTML = `<div class="wnow"><div class="tp"></div><div class="cd"></div><div class="hl"></div></div>
+      <div class="sec">Hourly Forecast</div><div class="wcard" style="padding:14px 0"><div class="hscroll">${'<div class="hc"><div class="sk" style="width:40px;height:96px"></div></div>'.repeat(8)}</div></div>
+      <div class="sec dsec">Daily Forecast</div><div class="wcard days">${'<div class="dr"><div class="sk" style="height:14px;grid-column:1/-1"></div></div>'.repeat(5)}</div>
+      <div class="sec">Conditions</div><div class="tiles"></div>
+      <div class="attr"></div>`;
+    const $ = (s) => el.querySelector(s);
+    let hourly = null, daily = null, sigH = "", sigD = "";
+    const night = (dt) => { const s = Panel.hass.states["sun.sun"]; if (!s) return false; const hf = (d) => d.getHours() + d.getMinutes() / 60, r = hf(new Date(s.attributes.next_rising)), t = hf(new Date(s.attributes.next_setting)); return hf(dt) < r || hf(dt) >= t; };
+    const paint = () => {
+      if (hourly) {
+        const H = hourly.filter((f) => new Date(f.datetime) > Date.now() - 3600e3).slice(0, 24), s = JSON.stringify(H.map((f) => [f.datetime, f.condition, f.temperature, f.precipitation_probability]));
+        if (s !== sigH) { sigH = s; $(".hscroll").innerHTML = H.map((f, i) => { const [ic, col] = wxIcon(f.condition, night(new Date(f.datetime))), pp = f.precipitation_probability;
+          return `<div class="hc"><div class="l">${hourName(f.datetime, i, h24)}</div><ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="p">${pp >= 20 ? pp + "%" : ""}</div><div class="t">${r0(f.temperature)}°</div></div>`; }).join(""); }
+      }
+      if (daily?.length) {
+        const D = daily.slice(0, 10), s = JSON.stringify(D.map((d) => [d.datetime, d.condition, d.temperature, d.templow]));
+        if (s !== sigD) { sigD = s; $(".dsec").textContent = `${D.length}-Day Forecast`;
+          const lo = Math.min(...D.map((d) => d.templow ?? d.temperature)), hi = Math.max(...D.map((d) => d.temperature)), span = Math.max(1, hi - lo);
+          $(".days").innerHTML = D.map((d, i) => { const [ic, col] = wxIcon(d.condition === "clear-night" ? "sunny" : d.condition, false), l = d.templow ?? d.temperature, t = d.temperature;
+            return `<div class="dr"><div class="n">${dayName(d.datetime, i)}</div><ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="lo">${r0(l)}°</div>
+              <div class="rbar"><i style="left:${((l - lo) / span) * 100}%;width:${Math.max(6, ((t - l) / span) * 100)}%"></i></div><div class="hi">${r0(t)}°</div></div>`; }).join(""); }
+      }
+    };
+    let sync0 = () => {}; // cached forecasts call back synchronously, before pg exists
+    const u1 = subscribeForecast(Panel.hass, p.weather, "hourly", (d) => { hourly = d; paint(); });
+    const u2 = subscribeForecast(Panel.hass, p.weather, "daily", (d) => { daily = d; paint(); sync0(); });
+    const pg = { title: p.location || "Weather", h: 752, el, destroy() { u1(); u2(); }, sync(hass) {
+      const ws = hass.states[p.weather]; if (!ws) return;
+      const a = ws.attributes, t = daily?.[0];
+      $(".tp").textContent = `${r0(a.temperature)}°`;
+      $(".cd").textContent = COND[ws.state] || ws.state;
+      $(".hl").textContent = t ? `H:${r0(t.temperature)}°  L:${r0(t.templow)}°` : "";
+      const wind = a.wind_speed != null ? `${r0(a.wind_speed)} ${a.wind_speed_unit || ""}` : "–";
+      const tiles = [
+        ["mdi:water-percent", "Humidity", a.humidity != null ? `${r0(a.humidity)}%` : "–", a.dew_point != null ? `Dew point ${r0(a.dew_point)}°` : ""],
+        ["mdi:weather-windy", "Wind", wind, a.wind_bearing != null ? `From the ${COMPASS[Math.round(a.wind_bearing / 45) % 8]}` : ""],
+        ["mdi:white-balance-sunny", "UV Index", a.uv_index != null ? String(r0(a.uv_index)) : "–", uvLabel(a.uv_index)],
+        ["mdi:gauge", "Pressure", a.pressure != null ? `${r0(a.pressure)}` : "–", a.pressure_unit || ""],
+      ];
+      const s = JSON.stringify(tiles);
+      if (s !== pg._s) { pg._s = s; $(".tiles").innerHTML = tiles.map(([ic, k, v, sub]) => `<div class="tile"><div class="k"><ha-icon icon="${ic}"></ha-icon>${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(sub)}</div></div>`).join(""); }
+      const at = (a.attribution || "").replace(/^Weather forecast from /, "Data: ").replace(/, delivered by .*$/, "");
+      if ($(".attr").textContent !== at) $(".attr").textContent = at;
+    } };
+    sync0 = () => pg.sync(Panel.hass);
+    return pg;
+  },
+
   /* Play On: Spotify Connect devices (the output-device control of a volume view) */
   devices(p) {
     const el = document.createElement("div");
@@ -500,7 +605,7 @@ const Pages = {
       haptic(); el.querySelectorAll(".row").forEach((x) => x.classList.toggle("sel", x === r));
       Panel.hass.callService("media_player", "select_source", { entity_id: p.entity, source: r.dataset.src });
     });
-    return { title: "Play On", h: 260 + Math.max(1, (Panel.hass.states[p.entity]?.attributes.source_list || []).length) * 60, el, sync(hass) {
+    return { title: "Play On", h: 196 + Math.max(1, (Panel.hass.states[p.entity]?.attributes.source_list || []).length) * 60, el, sync(hass) {
       const a = hass.states[p.entity]?.attributes || {}, srcs = a.source_list || [], s = JSON.stringify(srcs);
       if (s !== sig) {
         sig = s;
@@ -562,6 +667,7 @@ const Sheet = {
     if (!Panel.hass) return;
     this.ensure();
     const $ = (s) => this.root.querySelector(s), sh = $(".sheet"), pages = $(".pages");
+    this.stack.forEach((p) => p.destroy?.());
     pages.innerHTML = "";
     const pg = this._make(page);
     this.stack = [pg]; pages.appendChild(pg.el); this._chrome(); pg.sync(Panel.hass);
@@ -593,14 +699,15 @@ const Sheet = {
     if (this.stack.length < 2) return;
     const top = this.stack.pop(), prev = this.stack[this.stack.length - 1];
     top.el.classList.add("right"); prev.el.classList.remove("left"); prev.sync(Panel.hass); this._chrome();
-    setTimeout(() => top.el.remove(), 600);
+    top.destroy?.(); setTimeout(() => top.el.remove(), 600);
   },
   close(swipe) {
     if (!this.isOpen) return;
     this.el.classList.remove("open");
     this._toOrigin(swipe);
     const s = this.stack; this.stack = [];
-    setTimeout(() => { if (!this.isOpen) { s.forEach((p) => p.el.remove()); } }, 700);
+    s.forEach((p) => p.destroy?.());
+    setTimeout(() => s.forEach((p) => p.el.remove()), 700);
     Ambient.kick();
   },
   sync() { if (this.isOpen && Panel.hass) this.stack.forEach((p) => p.sync(Panel.hass)); },
@@ -705,6 +812,7 @@ const Alert = {
       .ok { display:block; margin-top: 24px; width:100%; height: 56px; border-radius: 28px; text-align:center; font-size: 18px; font-weight: 600;
             background: var(--panel-sheet-fill, rgba(118,118,128,.24)); }
       @media (prefers-reduced-motion: reduce) { .al, :host(.on) .al { transform:none; transition: opacity .25s ease; } }
+      @media (prefers-reduced-transparency: reduce) { .al { background: var(--panel-sheet-solid, #1c1c1e); backdrop-filter:none; -webkit-backdrop-filter:none; } }
     </style><div class="dim"></div>
     <div class="al" role="alertdialog" aria-modal="true" aria-labelledby="t" aria-describedby="b">
       ${battGlyph()}<h2 id="t"></h2><p id="b"></p><p class="ft"></p><button class="ok press">OK</button></div>`;
@@ -788,30 +896,36 @@ function roll(el, str, animate) {
   });
 }
 
-/* ---------- hero: date, clock, weather now ---------- */
+/* ---------- hero: date + clock, directly on the wallpaper (Lock Screen / StandBy composition) ----------
+   v4: the weather line moved into the weather widget, so all weather lives in one place (HIG Layout: group related items)
+   and the clock is the single focal point of this area. Set `weather:` here only if there is no weather card. */
 class PanelHeroCard extends PanelBase {
   _onConnect() { clearInterval(this._tick); this._tick = setInterval(() => this._built && this._clock(), 1000); }
   _onDisconnect() { clearInterval(this._tick); this._ud?.(); this._ud = null; }
   _build() {
     this._root.innerHTML = `<style>${HOST}
-      .wrap { height:100%; display:flex; flex-direction:column; padding: 2px 4px 6px; box-sizing:border-box; }
+      .wrap { height:100%; display:flex; flex-direction:column; padding: 0 0 6px; box-sizing:border-box; text-shadow: 0 1px 14px var(--wall-shadow, rgba(0,0,0,.1)); }
       .top { display:flex; align-items:center; justify-content:space-between; height: 48px; }
       .date { font-size: 24px; font-weight: 600; letter-spacing: -.4px; }
-      .opt { width: 48px; height: 48px; border-radius: 24px; display:flex; align-items:center; justify-content:center; opacity: .5; }
+      /* quiet circular button, same shape as the sheet's Close button (no backdrop-filter: keeps the main page at 4 glass layers) */
+      .opt { width: 44px; height: 44px; border-radius: 22px; display:flex; align-items:center; justify-content:center; background: var(--wall-fill, rgba(255,255,255,.14)); }
+      .opt::after { content:""; position:absolute; inset:-6px; } /* 56 px hit area */
+      .opt { position:relative; }
       .rt { display:flex; align-items:center; gap: 10px; }
       .bst { display:flex; align-items:center; gap: 8px; font-size: 18px; font-weight: 600; opacity:0; transform: scale(.88); transform-origin: 100% 50%;
              transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
       .bst.on { opacity: .92; transform:none; }
       .bst .bat { font-size: 16px; }
       ${BATT_CSS}
-      .opt ha-icon { --mdc-icon-size: 26px; }
+      .opt ha-icon { --mdc-icon-size: 24px; }
       .time { font-size: 228px; font-weight: 200; letter-spacing: -11px; line-height: .9; margin: 10px 0 0 -8px; user-select:none; -webkit-user-select:none;
-              text-shadow: 0 4px 24px rgba(0,0,0,.10); display:flex; }
+              text-shadow: 0 4px 24px var(--wall-shadow, rgba(0,0,0,.10)); display:flex; }
       .time .dg { display:inline-block; transition: transform var(--dur-smooth) var(--spring-smooth), opacity .35s var(--ease-out); }
       .time .dg.out { transform: translateY(-28%); opacity: 0; transition: transform .2s var(--ease-in), opacity .18s var(--ease-in); }
       .time .dg.pre { transform: translateY(28%); opacity: 0; transition: none; }
       .time .colon { transform: translateY(-6%); }
       .wx { display:flex; align-items:center; gap: 16px; margin-top: auto; }
+      .wx:empty, .wx.off { display:none; }
       .wx ha-icon { --mdc-icon-size: 48px; }
       .wt { font-size: 52px; font-weight: 300; letter-spacing: -2px; }
       .wd { display:flex; flex-direction:column; font-size: 19px; font-weight: 600; line-height: 1.3; }
@@ -819,9 +933,9 @@ class PanelHeroCard extends PanelBase {
     </style>
     <div class="wrap">
       <div class="top"><div class="date"></div><div class="rt"><div class="bst" aria-hidden="true"><span class="pc"></span>${battGlyph()}</div>
-        <button class="opt press" aria-label="Settings"><ha-icon icon="mdi:dots-horizontal-circle-outline"></ha-icon></button></div></div>
+        <button class="opt press" aria-label="Settings"><ha-icon icon="mdi:dots-horizontal"></ha-icon></button></div></div>
       <div class="time" role="timer"><span class="hh"></span><span class="colon">:</span><span class="mm"></span></div>
-      <div class="wx"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
+      <div class="wx${this._config.weather ? "" : " off"}"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
     </div>`;
     const $ = (s) => this._root.querySelector(s);
     const settings = (r) => Sheet.open({ type: "settings", appearance: this._config.appearance, more: this._config.more }, r);
@@ -860,37 +974,66 @@ class PanelHeroCard extends PanelBase {
   }
 }
 
-/* ---------- forecast ---------- */
+/* ---------- weather widget: now + hourly + next days (Apple Weather large widget) ----------
+   One place for weather (HIG Layout: group related items). Header = location, temperature, condition, H/L;
+   then the hourly strip, then the coming days (today's range is already in the header, so the list starts tomorrow).
+   Tap = Weather sheet with 24 h, 10 days and conditions (progressive disclosure). Skeleton shapes while the
+   forecast subscription is still connecting (HIG Widgets: placeholders; Loading: show something right away). */
 class PanelForecastCard extends PanelBase {
   _onDisconnect() { this._u1?.(); this._u2?.(); this._u1 = this._u2 = null; }
   _build() {
+    const nh = this._config.hours || 7, nd = this._config.days || 4;
     this._root.innerHTML = `<style>${HOST}${GLASS}
-      .glass { height:100%; box-sizing:border-box; padding: 18px 24px 16px; display:flex; flex-direction:column; }
-      .cap { display:flex; align-items:center; gap:6px; }
-      .cap ha-icon { --mdc-icon-size: 16px; }
-      .hours { display:flex; justify-content:space-between; padding: 10px 0 12px; border-bottom: 1px solid var(--glass-line, rgba(255,255,255,.16)); }
+      .glass { height:100%; padding: 20px 24px 14px; display:flex; flex-direction:column; cursor:pointer; }
+      .now { display:flex; justify-content:space-between; align-items:flex-start; min-height: 74px; }
+      .loc { font-size: 17px; font-weight: 600; display:flex; align-items:center; gap: 4px; }
+      .loc ha-icon { --mdc-icon-size: 15px; color: var(--muted); }
+      .tp { font-size: 50px; font-weight: 300; letter-spacing: -2px; line-height: 1; margin-top: 2px; }
+      .rt { text-align:right; display:flex; flex-direction:column; align-items:flex-end; line-height: 1.25; padding-top: 1px; }
+      .rt ha-icon { --mdc-icon-size: 28px; margin-bottom: 4px; display:block; }
+      .cd { font-size: 17px; font-weight: 600; }
+      .hl { font-size: 17px; font-weight: 500; }
+      .hours { display:flex; justify-content:space-between; padding: 12px 0 12px; border-bottom: 1px solid var(--glass-line, rgba(255,255,255,.16)); }
       .hcol { display:flex; flex-direction:column; align-items:center; gap: 3px; min-width: 50px; }
-      .hl { font-size: 15px; font-weight: 600; }
-      .hcol:first-child .hl { color: var(--panel-fg, #fff); }
+      .hcl { font-size: 15px; font-weight: 600; }
+      .hcol:first-child .hcl { color: var(--card-fg, #fff); }
       .hcol ha-icon { --mdc-icon-size: 28px; margin: 3px 0 0; }
-      .pp { font-size: 12px; font-weight: 700; color: #7dd3fc; height: 14px; }
+      .pp { font-size: 13px; font-weight: 700; color: var(--wx-rain, #7dd3fc); height: 15px; }
       .ht { font-size: 20px; font-weight: 600; }
-      .days { flex:1; display:flex; flex-direction:column; justify-content:space-evenly; padding-top: 6px; }
-      .d { display:grid; grid-template-columns: 74px 30px 40px 1fr 40px; align-items:center; gap: 12px; }
+      .days { flex:1; display:flex; flex-direction:column; justify-content:space-evenly; padding-top: 4px; }
+      .d { display:grid; grid-template-columns: 64px 30px 40px minmax(0,1fr) 40px; align-items:center; gap: 12px; }
       .dn { font-size: 18px; font-weight: 600; }
       .d ha-icon { --mdc-icon-size: 26px; }
       .dl, .dh { font-size: 18px; font-weight: 600; text-align:right; }
       .dh { text-align:left; }
-      .bar { position:relative; height: 6px; border-radius: 3px; background: rgba(255,255,255,.16); overflow:hidden; }
-      .fill { position:absolute; top:0; bottom:0; border-radius: 3px; background: linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c); }
+      .bar { position:relative; height: 6px; border-radius: 3px; background: var(--card-fill, rgba(255,255,255,.16)); overflow:hidden; }
+      .fill { position:absolute; top:0; bottom:0; border-radius: 3px; background: var(--wx-range, linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c)); }
+      .sk { background: var(--card-fill, rgba(255,255,255,.16)); border-radius: 7px; }
+      .glass.press:active, .glass.press.down { transform: scale(.98); }
     </style>
-    <div class="glass"><div class="cap muted"><ha-icon icon="mdi:clock-outline"></ha-icon>Forecast</div>
-      <div class="hours"></div><div class="days"></div></div>`;
-    const w = this._config.weather;
+    <div class="glass press" role="button" tabindex="0" aria-label="Weather details">
+      <div class="now"><div><div class="loc"></div><div class="tp"><span class="sk" style="display:inline-block;width:86px;height:40px"></span></div></div>
+        <div class="rt"><ha-icon></ha-icon><div class="cd"></div><div class="hl muted"></div></div></div>
+      <div class="hours">${'<div class="hcol"><div class="sk" style="width:40px;height:92px"></div></div>'.repeat(nh)}</div>
+      <div class="days">${'<div class="d"><div class="sk" style="height:12px;grid-column:1/-1"></div></div>'.repeat(nd)}</div></div>`;
+    const w = this._config.weather, g = this._root.querySelector(".glass");
+    bindPress(g, { onTap: (r) => { haptic(); Sheet.open({ type: "weather", weather: w, location: this._config.location, hour24: this._config.hour24 }, r); } });
     this._u1 = subscribeForecast(this._hass, w, "hourly", (d) => { this._hourly = d; this._paint(); });
-    this._u2 = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._paint(); });
+    this._u2 = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._paint(); this._update(); });
   }
-  _update() {}
+  _update() {
+    if (!this._built) return;
+    const $ = (s) => this._root.querySelector(s), ws = this._hass.states[this._config.weather];
+    const loc = this._config.location || ws?.attributes.friendly_name || "Weather";
+    if ($(".loc").textContent !== loc) $(".loc").innerHTML = `${esc(loc)}<ha-icon icon="mdi:chevron-right"></ha-icon>`;
+    if (!ws) return;
+    const night = this._hass.states["sun.sun"]?.state === "below_horizon", [icon, col] = wxIcon(ws.state, night);
+    $(".rt ha-icon").setAttribute("icon", icon); $(".rt ha-icon").style.color = col;
+    $(".tp").textContent = `${r0(ws.attributes.temperature)}°`;
+    $(".cd").textContent = COND[ws.state] || ws.state;
+    const t = this._daily?.[0];
+    $(".hl").textContent = t ? `H:${r0(t.temperature)}°  L:${r0(t.templow)}°` : "";
+  }
   _paint() {
     if (!this._root?.querySelector(".hours")) return;
     const sun = this._hass.states["sun.sun"];
@@ -899,24 +1042,24 @@ class PanelForecastCard extends PanelBase {
     const night = (d) => rise && set && (hf(d) < hf(rise) || hf(d) >= hf(set));
     const H = (this._hourly || []).filter((f) => new Date(f.datetime) > Date.now() - 3600e3).slice(0, this._config.hours || 7);
     const sigH = JSON.stringify(H.map((f) => [f.datetime, f.condition, f.temperature, f.precipitation_probability]));
-    if (sigH !== this._sigH) {
+    if (sigH !== this._sigH && H.length) {
       this._sigH = sigH;
       this._root.querySelector(".hours").innerHTML = H.map((f, i) => {
-        const dt = new Date(f.datetime), [ic, col] = wxIcon(f.condition, night(dt));
-        const l = i === 0 ? "Now" : dt.toLocaleTimeString("en-GB", { hour: "numeric", hour12: !this._config.hour24 }).replace(" ", "").toLowerCase();
-        const pp = f.precipitation_probability;
-        return `<div class="hcol"><div class="hl muted">${l}</div><ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="pp">${pp >= 20 ? pp + "%" : ""}</div><div class="ht">${r0(f.temperature)}°</div></div>`;
+        const dt = new Date(f.datetime), [ic, col] = wxIcon(f.condition, night(dt)), pp = f.precipitation_probability;
+        return `<div class="hcol"><div class="hcl muted">${hourName(f.datetime, i, this._config.hour24)}</div><ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="pp">${pp >= 20 ? pp + "%" : ""}</div><div class="ht">${r0(f.temperature)}°</div></div>`;
       }).join("");
     }
-    const D = (this._daily || []).slice(0, this._config.days || 4);
+    // coming days: skip today (its H/L is in the header)
+    const all = this._daily || [], first = all.length && new Date(all[0].datetime).toDateString() === new Date().toDateString() ? 1 : 0;
+    const D = all.slice(first, first + (this._config.days || 4));
     const sigD = JSON.stringify(D.map((d) => [d.datetime, d.condition, d.temperature, d.templow]));
     if (sigD !== this._sigD && D.length) {
       this._sigD = sigD;
       const lo = Math.min(...D.map((d) => d.templow ?? d.temperature)), hi = Math.max(...D.map((d) => d.temperature)), span = Math.max(1, hi - lo);
-      this._root.querySelector(".days").innerHTML = D.map((d, i) => {
-        const dt = new Date(d.datetime), [ic, col] = wxIcon(d.condition === "clear-night" ? "sunny" : d.condition, false);
+      this._root.querySelector(".days").innerHTML = D.map((d) => {
+        const [ic, col] = wxIcon(d.condition === "clear-night" ? "sunny" : d.condition, false);
         const l = d.templow ?? d.temperature, t = d.temperature;
-        return `<div class="d"><div class="dn">${i === 0 ? "Today" : dt.toLocaleDateString("en-GB", { weekday: "short" })}</div>
+        return `<div class="d"><div class="dn">${new Date(d.datetime).toLocaleDateString("en-GB", { weekday: "short" })}</div>
           <ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="dl muted">${r0(l)}°</div>
           <div class="bar"><div class="fill" style="left:${((l - lo) / span) * 100}%;width:${Math.max(6, ((t - l) / span) * 100)}%"></div></div>
           <div class="dh">${r0(t)}°</div></div>`;
@@ -979,15 +1122,19 @@ class PanelMediaCard extends PanelBase {
   }
   _build() {
     this._root.innerHTML = `<style>${HOST}${GLASS}
-      .glass { height:100%; box-sizing:border-box; padding: 22px 24px 20px; display:flex; flex-direction:column; }
+      .glass { height:100%; padding: 20px 24px 20px; display:flex; flex-direction:column; }
       .bg { position:absolute; inset:-60px; z-index:-2; background-size:cover; background-position:center; filter: blur(60px) saturate(160%);
-            opacity:0; transition: opacity 1.2s var(--ease-out); }
-      .bg.show { opacity:.5; }
-      .cap { display:flex; align-items:center; gap:7px; min-width:0; }
-      .cap ha-icon { --mdc-icon-size: 17px; color: #1ed760; flex-shrink:0; }
-      .cap .on { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform:none; letter-spacing:0; font-weight: 500; font-size: 14px; }
+            opacity:0; transition: opacity 1.2s var(--ease-out);
+            /* legibility: the art wash fades out under the header line (cf. HIG scroll-edge effect), so small text stays >= 4.5:1 */
+            -webkit-mask-image: linear-gradient(180deg, transparent 60px, #000 220px); mask-image: linear-gradient(180deg, transparent 60px, #000 220px); }
+      .bg.show { opacity: var(--np-art, .3); }
+      .cap { display:flex; align-items:center; gap:7px; min-width:0; height: 20px; }
+      .cap ha-icon { --mdc-icon-size: 17px; color: var(--spotify, #1ed760); flex-shrink:0; }
+      .cap .hl { flex-shrink:0; }
+      /* the device it's playing on, right-aligned in sentence case (widgets: source at the top trailing corner) */
+      .cap .on { flex:1; min-width:0; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform:none; letter-spacing:0; font-weight: 500; font-size: 15px; }
       .top { display:flex; gap: 22px; margin-top: 16px; align-items:flex-end; }
-      .art { width: 236px; height: 236px; flex-shrink:0; border-radius: 16px; position:relative; overflow:hidden; background: rgba(255,255,255,.12);
+      .art { width: 236px; height: 236px; flex-shrink:0; border-radius: 16px; position:relative; overflow:hidden; background: var(--card-fill-2, rgba(255,255,255,.12));
              box-shadow: 0 16px 40px rgba(0,0,0,.28); transition: transform var(--dur-smooth) var(--spring-smooth); }
       .art.paused { transform: scale(.92); }
       .art div { position:absolute; inset:0; background-size:cover; background-position:center; opacity:0; transition: opacity .8s var(--ease-out); }
@@ -999,25 +1146,27 @@ class PanelMediaCard extends PanelBase {
       .swap { animation: swap var(--dur-smooth) var(--spring-smooth); }
       @keyframes swap { from { opacity:0; transform: translateY(8px); } to { opacity:1; transform:none; } }
       .prog { margin-top: 22px; }
-      .track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.2); overflow:hidden; }
-      .pf { height:100%; width:100%; background: rgba(255,255,255,.92); border-radius:3px; transform-origin: 0 50%; transform: scaleX(0); transition: transform 1s linear; }
+      .track { height: 6px; border-radius: 3px; background: var(--card-fill, rgba(255,255,255,.2)); overflow:hidden; }
+      .pf { height:100%; width:100%; background: var(--card-strong, rgba(255,255,255,.92)); border-radius:3px; transform-origin: 0 50%; transform: scaleX(0); transition: transform 1s linear; }
       .times { display:flex; justify-content:space-between; font-size: 13px; font-weight: 600; margin-top: 7px; }
       .ctl { flex:1; display:flex; align-items:center; justify-content:center; gap: 44px; }
       .ib { width: 64px; height: 64px; border-radius: 32px; display:flex; align-items:center; justify-content:center; }
       .ib ha-icon { --mdc-icon-size: 40px; }
       .ib.play ha-icon { --mdc-icon-size: 52px; }
-      .ib:active { background: rgba(255,255,255,.12); }
+      .ib:active, .ib.down { background: var(--card-fill-2, rgba(255,255,255,.12)); }
       .ib.off { opacity:.35; pointer-events:none; }
       .vol { display:flex; align-items:center; gap: 14px; }
-      .vol > ha-icon { --mdc-icon-size: 22px; opacity:.7; flex-shrink:0; }
+      .vol > ha-icon { --mdc-icon-size: 22px; color: var(--muted); flex-shrink:0; }
       .vs { flex:1; height: 44px; display:flex; align-items:center; touch-action:none; cursor:pointer; }
-      .vt { width:100%; height: 8px; border-radius: 4px; background: rgba(255,255,255,.2); overflow:hidden; transition: transform var(--dur-snappy) var(--spring-snappy); }
+      .vt { width:100%; height: 8px; border-radius: 4px; background: var(--card-fill, rgba(255,255,255,.2)); overflow:hidden; transition: transform var(--dur-snappy) var(--spring-snappy); }
       .vs.drag .vt { transform: scaleY(1.75); }
-      .vf { height:100%; width:100%; background: rgba(255,255,255,.92); transform-origin: 0 50%; transform: scaleX(0); transition: transform var(--dur-smooth) var(--spring-smooth); }
+      .vf { height:100%; width:100%; background: var(--card-strong, rgba(255,255,255,.92)); transform-origin: 0 50%; transform: scaleX(0); transition: transform var(--dur-smooth) var(--spring-smooth); }
       .vs.drag .vf { transition: none; }
-      .route { width: 52px; height: 52px; border-radius: 26px; display:flex; align-items:center; justify-content:center; background: rgba(255,255,255,.14); flex-shrink:0; }
+      /* route button: a quiet glyph button while playing (the device is named in the header); it becomes the filled,
+         prominent button only when nothing is playing, because choosing a device is then the next step (HIG Buttons, Writing) */
+      .route { width: 52px; height: 52px; border-radius: 26px; display:flex; align-items:center; justify-content:center; background: var(--card-fill-2, rgba(255,255,255,.14)); flex-shrink:0; }
       .route ha-icon { --mdc-icon-size: 26px; }
-      .route.on { background: rgba(255,255,255,.92); color:#1d1d1f; }
+      .route.cta { background: var(--card-fg, #fff); color: var(--card-bg-ink, #1d1d1f); }
     </style>
     <div class="glass"><div class="bg"></div>
       <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="on"></span></div>
@@ -1027,9 +1176,9 @@ class PanelMediaCard extends PanelBase {
       </div>
       <div class="prog"><div class="track"><div class="pf"></div></div><div class="times muted"><span class="cur"></span><span class="dur"></span></div></div>
       <div class="ctl">
-        <button class="ib press" data-a="prev" aria-label="Previous"><ha-icon icon="mdi:skip-backward"></ha-icon></button>
+        <button class="ib press" data-a="prev" aria-label="Previous"><ha-icon icon="mdi:rewind"></ha-icon></button>
         <button class="ib play press" data-a="play" aria-label="Play or pause"><ha-icon icon="mdi:play"></ha-icon></button>
-        <button class="ib press" data-a="next" aria-label="Next"><ha-icon icon="mdi:skip-forward"></ha-icon></button>
+        <button class="ib press" data-a="next" aria-label="Next"><ha-icon icon="mdi:fast-forward"></ha-icon></button>
       </div>
       <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="vs" role="slider" aria-label="Volume"><div class="vt"><div class="vf"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
         <button class="route press" aria-label="Play on"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button></div>
@@ -1065,11 +1214,11 @@ class PanelMediaCard extends PanelBase {
     const playing = st?.state === "playing", active = st && !["off", "idle", "unavailable", "standby"].includes(st.state);
     const hl = playing ? "Now Playing" : active ? "Paused" : "Spotify";
     if ($(".hl").textContent !== hl) $(".hl").textContent = hl;
-    { const cap = active && a.source ? `· ${a.source}` : ""; if (this._flashPrev !== undefined) this._flashPrev = cap; else $(".on").textContent = cap; }
+    { const cap = active && a.source ? a.source : ""; if (this._flashPrev !== undefined) this._flashPrev = cap; else if ($(".on").textContent !== cap) $(".on").textContent = cap; }
     $(".play ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
     $(".art").classList.toggle("paused", !playing);
     for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
-    $(".route").classList.toggle("on", active && !!a.source);
+    $(".route").classList.toggle("cta", !active);
     const art = active ? a.entity_picture : null;
     if (art !== this._art) {
       this._art = art;
@@ -1127,8 +1276,8 @@ const Ambient = {
         :host(.leaving) .face { transform: scale(1.08); }
         @keyframes fdrift { 0%{translate:0 0} 50%{translate:2vw -3vh} 100%{translate:-1vw -1vh} }
         .time { font-size: 290px; font-weight: 200; letter-spacing: -14px; line-height: .84; margin-left: -12px; }
-        .date { font-size: 30px; font-weight: 600; letter-spacing: -.4px; margin-top: 16px; opacity:.92; }
-        .wx { display:flex; align-items:center; gap: 12px; font-size: 26px; font-weight: 500; margin-top: 10px; opacity:.85; }
+        .date { font-size: 30px; font-weight: 600; letter-spacing: -.4px; margin-bottom: 14px; opacity:.92; } /* date above the time, as on the main page and the Lock Screen */
+        .wx { display:flex; align-items:center; gap: 12px; font-size: 26px; font-weight: 500; margin-top: 18px; opacity:.85; }
         .wx ha-icon { --mdc-icon-size: 34px; }
         .np { position:absolute; right: 6vw; bottom: 10vh; display:flex; align-items:center; gap: 16px; max-width: 34vw; opacity:.92; transition: opacity .8s; }
         .np img { width: 76px; height: 76px; border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.35); object-fit:cover; }
@@ -1146,7 +1295,7 @@ const Ambient = {
         @media (max-width: 900px) { .time { font-size: 200px; letter-spacing: -10px; } }
       </style>
       <div class="flow"><div class="b b1"></div><div class="b b2"></div><div class="b b3"></div><div class="b b4"></div><div class="vign"></div></div>
-      <div class="face"><div class="time"></div><div class="date"><span class="dt"></span><span class="ab"><span class="pc"></span>${battGlyph()}</span></div><div class="wx"><ha-icon></ha-icon><span></span></div></div>
+      <div class="face"><div class="date"><span class="dt"></span><span class="ab"><span class="pc"></span>${battGlyph()}</span></div><div class="time"></div><div class="wx"><ha-icon></ha-icon><span></span></div></div>
       <div class="np"><img alt=""><div style="min-width:0"><div class="t"></div><div class="a"></div></div></div>`;
       this.el.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.hide(); }, true);
       const reset = () => this.kick();

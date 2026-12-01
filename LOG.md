@@ -442,3 +442,50 @@ Installed bridge: `/data/adb/ha/panel-bridge.sh`. The previous version is kept a
   The MAC is Android's per-network randomised MAC. It changes if the tablet forgets `home_wifi_hall` or is reset, and then the reservation must be updated.
 - **Project skills** in `.claude/skills/`: `panel-apple-design`, `panel-deploy`, `panel-connect`, `panel-add-device`, `panel-recovery`.
 - Grid columns are now `minmax(0, 1.12fr) minmax(0, 1fr)`. A long artist name no longer widens the media column (found in Phase 4d).
+
+---
+
+## 2026-12-02 — Phase 5: HIG polish (panel v4.0.3)
+Owner request: study Apple's HIG, polish the UI, decide what moves where, and get as close to Liquid Glass as possible.
+The full audit (one finding + link per HIG page, prioritised issues, keep/move/remove table, measured contrast, proposals) is in **`docs/HIG-AUDIT.md`**.
+
+### Top findings (v3.2.1)
+- **The Light appearance failed contrast everywhere:** white text on 16 % white glass over a bright wallpaper measured 1.6–2.7:1 (target 4.5:1), and the date on the wallpaper 2.4:1.
+- **Weather was in two places** (a line on the wallpaper + a forecast card, with Today's H/L shown twice).
+- **The solid white route button was the brightest thing on the page** while music played.
+- Album-art wash pulled Now Playing small text down to 2.5:1 in dark mode. There was no loading state for the forecast, icons were mixed (filled/outline, ⏮⏭), "Off" appeared three times on the lamp sheet, Play On had dead space, and the idle face put the date below the time.
+
+### Changes (all on the main page keep the owner decisions: glance + one tap, scenes in the Lights sheet, automatic appearance, Lamp/Tubelight, tile gestures, battery behaviour)
+- **Light appearance rebuilt as light regular glass with dark ink** (HIG Materials, Dark Mode, Widgets light appearance). New theme tokens `card-fg/-fg-2/-fg-3/-fill/-fill-2/-strong`, `card-bg-ink`, `wx-*`, `wx-range`, `np-art`, `spotify`, `wall-fill/-shadow`, `glass-sheen`, `glass-solid`, `panel-sheet-solid` (`themes/panel.yaml`).
+  The light wallpaper is deepened so white wallpaper text passes. All card CSS now reads tokens instead of hard-coded white. Measured on the tablet: every text ≥ 4.6:1 in both appearances (table in HIG-AUDIT §2).
+- **Weather consolidated into one widget** (HIG Layout: group related items). The hero is now date + clock only. The forecast card became a weather widget: location, temperature, condition, H/L, hourly, next 4 days (today is in the header).
+  **Tap → new Weather sheet** (`Pages.weather`): 24 h, every day met.no provides ("6-Day Forecast"), humidity / wind / UV / pressure. Skeleton placeholders while the forecast connects.
+- **Now Playing:** device name top-right in sentence case. ◀◀ ▶▶ glyphs (Apple's backward/forward.fill). The route button is quiet while playing and the filled primary button only when nothing is playing. The art wash is masked out under the caption (legibility gradient) and capped at 30 % / 20 %.
+- **Chrome:** ⋯ is a 44 px circle (56 px hit area) matching the sheet's Close button. The glass rim is an inset rim + a brighter top edge (no outer border).
+- **Icons:** filled family for accessories and scenes (`lightbulb-fluorescent-tube`, `sofa`, `lightbulb-on`; also in `packages/panel.yaml` customize).
+- **States and accessibility:** unavailable lamps dim to 50 %, `aria-pressed` on lamp tiles. `prefers-reduced-transparency` → opaque glass, sheet and alert. `prefers-contrast: more` → primary-ink secondary text.
+- **Sheets:** blank lamp subtitle when off (no triple "Off"), Play On sized to content, page `destroy()` hook (forecast subscriptions released on close).
+- **Idle face:** date above the time (consistent with the main page and the Lock Screen).
+- Grid: hero row 400 → 286 px, so the weather widget gets 448 px. The media and lights sizes are unchanged. Portrait rows were updated to match.
+- Docs: `docs/HIG-AUDIT.md` (new), `DESIGN.md` (v4 rules: tokens, measured contrast, icon family, button prominence, copy, loading), `.claude/skills/panel-apple-design/SKILL.md` (tokens, `Pages.weather`, `destroy`, measure contrast in both appearances).
+
+### Proposals awaiting owner approval (not implemented; see HIG-AUDIT §5)
+1. A mini player when nothing is playing, with the freed height going to the lights (mock: `screens/proposal-idle-miniplayer-mock.jpg`).
+2. Remove the "More" row/page until it has real content, or turn it into a sheet.
+3. Clock weight 200 → 250.
+4. A red-tinted night idle face, as on HomeView/StandBy.
+
+### Screenshots (real tablet unless noted)
+- Before: `screens/audit-before-main-dark.png`, `audit-before-main-light.png`, `audit-before-lights-sheet.png`, `audit-before-lights-sheet-light.png`, `audit-before-lamp-controls.png`, `audit-before-playon.png`, `audit-0-main-now.png`.
+- After: `screens/v4-main-dark.png`, `v4-main-light.png`, `v4-main-automatic.png`, `v4-weather-sheet-dark.png`, `v4-weather-sheet-light.png`, `v4-lights-sheet-dark.png`, `v4-lights-sheet-light.png`, `v4-lamp-controls-dark.png`, `v4-settings-dark.png`, `v4-playon-dark.png`, `v4-idle-face.png`, `v4-battery-low-alert.png`. Chrome: `v4-portrait-chrome.jpg`, `v4-main-idle-media-chrome.jpg`.
+- Key before/after pairs: `audit-before-main-light` ↔ `v4-main-light` (contrast, light glass); `audit-before-main-dark` ↔ `v4-main-dark` (weather consolidated, route button); `audit-before-lamp-controls` ↔ `v4-lamp-controls-dark` (no triple "Off"); `audit-before-playon` ↔ `v4-playon-dark` (sized to content); `battery-4-ambient-lowpower-20` ↔ `v4-idle-face` (date order).
+
+### Test notes
+- Battery was simulated (20 % → plug in → `dumpsys battery reset`). After the reset, the real state was confirmed: the owner had physically unplugged the tablet at 04:16 (100 %, on battery). Low Power is off and no persistent notification is left.
+  Thresholds are re-armed by the simulated plug-in. Appearance was set back to **Automatic**.
+- Lights were not touched (both off before and after). Spotify was paused from outside HA at 04:17 (no HA service-call context in the logbook) and later went idle on its own. The panel didn't touch it.
+- Not verified on the device: Reduce Transparency / Increase Contrast media queries, light-glass lamp tiles in the *on* state, and the charging pill (unchanged code; Phase 4d screenshot).
+
+### Undo
+- The previous version is tagged **`panel-v3.2.1`** (commit 585d71a). `git revert <Phase 5 commit>` (or `git checkout panel-v3.2.1 -- ha-config/www/panel/panel.js ha-config/themes/panel.yaml ha-config/dashboards/panel.yaml ha-config/packages/panel.yaml ha-config/configuration.yaml`), then `tools/deploy-config restart`.
+- On-device config backups taken before each v4 deploy are in `/data/adb/ha/config-backups/` (the first one, before v4.0.0: `config-20261202-042430.tgz`).
