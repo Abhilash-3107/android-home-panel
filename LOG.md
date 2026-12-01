@@ -59,3 +59,17 @@ Screenshot: `screens/p0-devopts.png`
    - In Settings → Software update, turned **"Auto download over Wi-Fi" OFF** (it was ON). This setting is kept. **Undo:** toggle it back on in the same screen.
    - Did **not** tap "Download and install". The step was blocked by the agent permission policy as too close to triggering an OTA.
 4. Restored: updater packages disabled again, automatic time back on (date correct). KnoxGuard is still `Checking`, and OEM unlocking is still absent.
+
+## 2026-12-02 — Date trick, second try (user tapped the button)
+- Set the date to 2026-11-20, re-enabled the updater, and the user tapped "Download and install".
+- **This immediately started downloading an OTA** (it did not just check): `X210XXS9DYJ5 / X210OJM9DYJ6`, One UI 7.0 / Android 15, Oct 2025 patch, 294 MB, bootloader rev 9 (no downgrade). The user paused it at 4%. **It was not installed.**
+- Then:
+  ```
+  am force-stop com.wssyncmldm
+  pm clear com.wssyncmldm        # discard the download state
+  pm disable-user --user 0 com.wssyncmldm
+  pm disable-user --user 0 com.sec.android.soagent
+  settings put global auto_time 1
+  ```
+- **Result: "OEM unlocking" is now visible in Developer options** (currently OFF). KnoxGuard is still `Checking`. Screenshot: `screens/p1-devopts2.png`.
+- Lesson: on this build, "Download and install" starts the download right away. Never use it again.
