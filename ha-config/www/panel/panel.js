@@ -12,7 +12,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "3.0.2";
+const PANEL_VERSION = "3.1.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -73,11 +73,17 @@ function subscribeForecast(hass, entity, type, cb) {
   const key = `${entity}|${type}`;
   let e = FC.get(key);
   if (!e) {
-    e = { data: null, listeners: new Set() };
+    e = { data: null, listeners: new Set(), tries: 0 };
     FC.set(key, e);
-    hass.connection.subscribeMessage((m) => { e.data = m.forecast || []; e.listeners.forEach((l) => l(e.data)); },
-      { type: "weather/subscribe_forecast", forecast_type: type, entity_id: entity })
-      .catch((err) => { console.warn("panel: forecast", type, err); FC.delete(key); });
+    // Retries forever with backoff: on the tablet the kiosk loads while HA is still starting, and the
+    // first subscribe can fail (weather entity not ready). Never give up silently.
+    const go = () => {
+      const conn = (Panel.hass || hass).connection;
+      conn.subscribeMessage((m) => { e.tries = 0; e.data = m.forecast || []; e.listeners.forEach((l) => l(e.data)); },
+        { type: "weather/subscribe_forecast", forecast_type: type, entity_id: entity })
+        .catch((err) => { e.tries++; console.warn("panel: forecast", type, "retry", e.tries, err); setTimeout(go, Math.min(60000, 2000 * e.tries)); });
+    };
+    go();
   }
   e.listeners.add(cb);
   if (e.data) cb(e.data);
@@ -193,14 +199,25 @@ const TILE_CSS = `
   .lamp .st { font-size: 15px; font-weight: 500; opacity: .66; margin-top: 2px; }
   .lamp .more { width: 44px; height: 44px; margin-right: -8px; border-radius: 22px; display:flex; align-items:center; justify-content:center; opacity:.55; }
   .lamp .more ha-icon { --mdc-icon-size: 22px; }
+  .lamp.withbar { flex-direction:column; align-items:stretch; justify-content:center; gap: 8px; padding: 12px 16px 10px; }
+  .lamp .row { display:flex; align-items:center; gap: 14px; min-width:0; }
+  .lamp .bri { height: 30px; display:flex; align-items:center; touch-action:none; cursor:pointer; }
+  .lamp .bt { width:100%; height: 10px; border-radius: 5px; background: rgba(255,255,255,.2); overflow:hidden; transition: transform var(--dur-snappy) var(--spring-snappy); }
+  .lamp.on .bt { background: rgba(0,0,0,.1); }
+  .lamp .bri.drag .bt { transform: scaleY(1.6); }
+  .lamp .bf { height:100%; width:100%; transform-origin: 0 50%; transform: scaleX(0); background: rgba(255,255,255,.75); transition: transform var(--dur-smooth) var(--spring-smooth); }
+  .lamp.on .bf { background: var(--lc, #ffcc4d); filter: saturate(1.25) brightness(.92); }
+  .lamp .bri.drag .bf { transition: none; }
+  .lamp.withbar:has(.bri:active) { transform: none !important; }
 `;
-function lampTile({ entity, name, icon }, { flat = false, more = false, onOpen } = {}) {
+function lampTile({ entity, name, icon }, { flat = false, more = false, bar = false, onOpen } = {}) {
   const el = document.createElement("div");
-  el.className = `lamp press${flat ? " flat" : " glass"}`;
+  el.className = `lamp press${flat ? " flat" : " glass"}${bar ? " withbar" : ""}`;
   el.setAttribute("role", "button"); el.tabIndex = 0;
-  el.innerHTML = `<div class="ic"><ha-icon icon="${esc(icon || "mdi:lightbulb")}"></ha-icon></div>
+  const head = `<div class="ic"><ha-icon icon="${esc(icon || "mdi:lightbulb")}"></ha-icon></div>
     <div class="tx"><div class="nm">${esc(name || entity)}</div><div class="st"></div></div>
     ${more ? '<button class="more" aria-label="Controls"><ha-icon icon="mdi:chevron-right"></ha-icon></button>' : ""}`;
+  el.innerHTML = bar ? `<div class="row">${head}</div><div class="bri" role="slider" aria-label="Brightness"><div class="bt"><div class="bf"></div></div></div>` : head;
   let pendingUntil = 0;
   bindPress(el, {
     onTap: () => { haptic(); el.classList.toggle("on"); pendingUntil = Date.now() + 2500; Panel.hass?.callService("light", "toggle", { entity_id: entity }); },
@@ -212,6 +229,20 @@ function lampTile({ entity, name, icon }, { flat = false, more = false, onOpen }
     mb.addEventListener("pointerup", (e) => e.stopPropagation());
     mb.addEventListener("click", (e) => { e.stopPropagation(); haptic(); onOpen?.(el.getBoundingClientRect()); });
   }
+  // brightness bar: drag (or tap a point) to set brightness; 0 turns the light off
+  let bv = 0, bdrag = false, block = 0;
+  const bri = el.querySelector(".bri"), bf = el.querySelector(".bf");
+  const showBri = (v) => { bv = v; bf.style.transform = `scaleX(${v / 100})`; };
+  if (bri) {
+    bindSlider(bri, { axis: "x", get: () => bv, throttle: 350,
+      onInput: (v) => { bdrag = true; showBri(v); },
+      onCommit: (v, final) => {
+        if (final) { bdrag = false; block = Date.now() + 2500; haptic(); el.classList.toggle("on", v > 0); pendingUntil = Date.now() + 2500; }
+        if (v <= 0) Panel.hass?.callService("light", "turn_off", { entity_id: entity });
+        else Panel.hass?.callService("light", "turn_on", { entity_id: entity, brightness_pct: Math.max(1, v) });
+      } });
+    for (const ev of ["pointerdown", "pointermove", "pointerup", "pointercancel", "click"]) bri.addEventListener(ev, (e) => e.stopPropagation());
+  }
   el.update = (hass) => {
     const st = hass.states[entity];
     const on = st?.state === "on";
@@ -219,6 +250,7 @@ function lampTile({ entity, name, icon }, { flat = false, more = false, onOpen }
     el.style.setProperty("--lc", on ? lightColor(st) : "transparent");
     const s = el.querySelector(".st"), t = lightStatus(st);
     if (s.textContent !== t) s.textContent = t;
+    if (bri && !bdrag && Date.now() > block) showBri(on ? Math.round(((st.attributes.brightness ?? 255) / 255) * 100) : 0);
   };
   return el;
 }
@@ -732,7 +764,7 @@ class PanelLightsCard extends PanelBase {
     const $ = (s) => this._root.querySelector(s);
     const openAll = (r) => Sheet.open({ type: "lights", lights: L, scenes: this._config.scenes || [] }, r);
     $(".hd").addEventListener("click", () => { haptic(); openAll($(".hd").getBoundingClientRect()); });
-    this._tiles = L.map((l) => lampTile(l, { onOpen: (r) => Sheet.open({ type: "light", ...l }, r) }));
+    this._tiles = L.map((l) => lampTile(l, { bar: this._config.brightness_bar !== false, onOpen: (r) => Sheet.open({ type: "light", ...l }, r) }));
     this._tiles.forEach((t) => $(".grid").appendChild(t));
   }
   _update() {

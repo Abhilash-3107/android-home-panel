@@ -3,9 +3,11 @@
 homeassistant:
   customize:
     light.wiz_rgbw_tunable_e25658:
-      friendly_name: Colour Lamp
+      friendly_name: Lamp
+      icon: mdi:lamp
     light.wiz_tunable_white_bc598e:
-      friendly_name: White Lamp
+      friendly_name: Tubelight
+      icon: mdi:lightbulb-fluorescent-tube-outline
 
 script:
   panel_scene_relax:

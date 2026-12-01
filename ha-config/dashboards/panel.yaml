@@ -14,7 +14,7 @@ views:
         layout_type: custom:grid-layout
         layout:
           grid-template-columns: 1.12fr 1fr
-          grid-template-rows: 400px minmax(0, 1fr) 156px
+          grid-template-rows: 400px minmax(0, 1fr) 190px
           grid-template-areas: |
             "hero     media"
             "forecast media"
@@ -25,7 +25,7 @@ views:
           mediaquery:
             "(max-width: 900px)":
               grid-template-columns: 1fr
-              grid-template-rows: 380px 560px 156px 340px
+              grid-template-rows: 380px 560px 190px 340px
               grid-template-areas: |
                 "hero"
                 "media"
@@ -59,8 +59,8 @@ views:
             delay: 180
             view_layout: { grid-area: lights }
             lights:
-              - { entity: light.wiz_rgbw_tunable_e25658, name: Colour Lamp, icon: "mdi:lamp" }
-              - { entity: light.wiz_tunable_white_bc598e, name: White Lamp, icon: "mdi:ceiling-light" }
+              - { entity: light.wiz_rgbw_tunable_e25658, name: Lamp, icon: "mdi:lamp" }
+              - { entity: light.wiz_tunable_white_bc598e, name: Tubelight, icon: "mdi:lightbulb-fluorescent-tube-outline" }
             scenes:
               - entity: script.panel_scene_relax
                 name: Relax
