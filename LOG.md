@@ -487,5 +487,5 @@ The full audit (one finding + link per HIG page, prioritised issues, keep/move/r
 - Not verified on the device: Reduce Transparency / Increase Contrast media queries, light-glass lamp tiles in the *on* state, and the charging pill (unchanged code; Phase 4d screenshot).
 
 ### Undo
-- The previous version is tagged **`panel-v3.2.1`** (commit 585d71a). `git revert <Phase 5 commit>` (or `git checkout panel-v3.2.1 -- ha-config/www/panel/panel.js ha-config/themes/panel.yaml ha-config/dashboards/panel.yaml ha-config/packages/panel.yaml ha-config/configuration.yaml`), then `tools/deploy-config restart`.
+- The previous version is tagged **`panel-v3.2.1`** (commit 585d71a). `git revert f77ae21` (or `git checkout panel-v3.2.1 -- ha-config/www/panel/panel.js ha-config/themes/panel.yaml ha-config/dashboards/panel.yaml ha-config/packages/panel.yaml ha-config/configuration.yaml`), then `tools/deploy-config restart`.
 - On-device config backups taken before each v4 deploy are in `/data/adb/ha/config-backups/` (the first one, before v4.0.0: `config-20261202-042430.tgz`).
