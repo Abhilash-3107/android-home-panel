@@ -2,6 +2,7 @@
 # Run a local Python script inside the tablet's Debian chroot (HA venv python) as the homeassistant user.
 # usage: tools/chroot-py script.py [args...]
 set -e
+export ANDROID_SERIAL="${ANDROID_SERIAL:-$("$(dirname "$0")/adb-target")}" || exit 1
 f="$1"; shift
 adb push "$f" /data/local/tmp/_cpy.py >/dev/null
 adb shell "su -mm -c 'cp /data/local/tmp/_cpy.py /data/debian/tmp/_cpy.py && chmod 644 /data/debian/tmp/_cpy.py && /data/adb/ha/ha-chroot.sh run runuser -u homeassistant -- /home/homeassistant/venv/bin/python /tmp/_cpy.py $*'"

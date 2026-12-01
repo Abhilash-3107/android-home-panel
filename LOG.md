@@ -338,3 +338,20 @@ To re-apply: `adb push device/fully-prefs.sh /data/local/tmp/ && adb shell su -c
 - `screens/kiosk-plus-watermark-home-test.png`: why Fully is not the HOME app (the PLUS watermark appears).
 - Reboot test (`adb reboot`, 03:29): the tablet came back on Wi-Fi and **HA came up**. Both kiosk automations ran at HA start (last_triggered 21:59:43Z).
   **The USB link did not re-enumerate after the reboot**, so the Android-side checks after the reboot (bridge running, Fully autostart screenshot, dimming test) are **pending** until adb is back.
+
+---
+
+## 2026-12-02 — Fixes after first look on the real tablet (v3.0.2 → v3.1.0)
+- **Spotify 403 "Restriction violated"** on ⏮: Spotify rejects previous_track when there's no earlier track in the playback context (e.g. first track of an EP, repeat off).
+  ⏮ now follows Apple behaviour (restart the song if >3 s in, or if there's no previous track). Other Spotify rejections show inline ("Spotify couldn't do that right now") instead of HA's raw toast (`callService(..., notifyOnError=false)`).
+- **Forecast blank on the tablet**: the kiosk loads while HA is still starting. The first `weather/subscribe_forecast` failed and was never retried.
+  It now retries forever with backoff. Verified on the device (screens/tablet-v3.1-live.png).
+- **Brightness bar** on main-page lamp tiles (drag or tap; 0 = off; filled with the light's colour). `brightness_bar: false` on the card disables it.
+- **Renamed**: RGBW bulb → **Lamp** (mdi:lamp), tunable white → **Tubelight** (mdi:lightbulb-fluorescent-tube-outline), via `packages/panel.yaml` customize and the dashboard.
+- Repo moved to **~/Projects/tablet-panel** (path references updated).
+- **Wireless adb** (user approved): `/data/adb/service.d/adb-wifi.sh` (source `device/service.d-adb-wifi.sh`) sets `service.adb.tcp.port=5555` at boot.
+  Only RSA keys already authorised on the tablet can connect.
+  `tools/adb-target` picks USB if attached, else `192.168.1.112:5555` (auto-connect). `deploy-config` and `chroot-py` use it.
+  **Undo:** `touch /data/adb/ha/adb-wifi.disable` (or remove the script) then `setprop service.adb.tcp.port -1; stop adbd; start adbd`.
+- `deploy-config` now relaunches Fully after HA is back. The kiosk otherwise keeps the old page and JS after a deploy. Set `KIOSK_RELOAD=0` to skip.
+- **Recommended:** reserve 192.168.1.112 for the tablet in the router's DHCP settings (wireless adb + bookmarks depend on it).

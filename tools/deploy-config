@@ -2,6 +2,7 @@
 # Deploy ~/Projects/tablet-panel/ha-config/ into the tablet's HA config dir, validate, then restart or reload.
 # usage: tools/deploy-config [restart|reload|none]   (default: restart)
 set -euo pipefail
+export ANDROID_SERIAL="${ANDROID_SERIAL:-$("$(dirname "$0")/adb-target")}" || exit 1
 cd "$(dirname "$0")/.."
 ACTION=${1:-restart}
 CFG=/data/debian/home/homeassistant/.homeassistant
@@ -36,3 +37,10 @@ case "$ACTION" in
   reload)  tools/ha POST /api/services/homeassistant/reload_all '{}' >/dev/null; echo "reloaded" ;;
   none) ;;
 esac
+
+# The kiosk keeps the old page (and old /local JS) across HA restarts: relaunch Fully once HA is back.
+if [ "$ACTION" != "none" ] && [ "${KIOSK_RELOAD:-1}" = "1" ]; then
+  sleep 5; for i in $(seq 1 60); do tools/ha GET /api/ 2>/dev/null | grep -q "API running" && break; sleep 3; done
+  sleep 10   # let integrations load so the first paint has data
+  adb shell "su -c 'pidof de.ozerov.fully >/dev/null && { am force-stop de.ozerov.fully; sleep 1; monkey -p de.ozerov.fully -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; echo kiosk reloaded; } || echo kiosk not running'"
+fi
