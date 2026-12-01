@@ -1,0 +1,92 @@
+# Kiosk / wall-panel housekeeping (Phase 4c). Owned by the kiosk setup, not the UI.
+#
+# Root bridge (no paid kiosk features needed): HA writes one-line files into
+# /home/homeassistant/.panel/ (inside the chroot = /data/debian/home/homeassistant/.panel/
+# on Android). /data/adb/ha/panel-bridge.sh (Android, root) polls them every 5 s.
+#   backlight:  auto     -> Android adaptive brightness ON
+#               <1-100>  -> adaptive OFF, manual brightness at that percent
+#   kiosk:      on       -> watchdog brings Fully Kiosk back after 5 min without touches
+#               off      -> watchdog paused (owner maintenance: use Android freely)
+#
+# Backlight schedule (edit the variables below): 06:00 auto | 21:30 evening % | 23:00 night %.
+# Automations also run at HA start, so the files are correct again after every reboot.
+
+input_select:
+  panel_backlight_override:
+    name: Panel backlight
+    icon: mdi:brightness-6
+    options:
+      - Schedule
+      - Auto
+      - Bright
+      - Dim
+    initial: Schedule   # a manual override lasts until the next HA restart
+
+input_boolean:
+  panel_kiosk_lock:
+    name: Panel kiosk lock
+    icon: mdi:lock-outline
+    initial: true   # off = maintenance; every HA restart switches the lock back on
+
+shell_command:
+  # key and value are whitelisted by the template; the file is written atomically
+  # (tmp + mv) so the bridge never reads half a line.
+  panel_bridge_write: >-
+    /bin/sh -c 'umask 022 && mkdir -p /home/homeassistant/.panel && printf "%s\n" "$1" > "/home/homeassistant/.panel/$0.tmp" && mv -f "/home/homeassistant/.panel/$0.tmp" "/home/homeassistant/.panel/$0"'
+    {{ key if key in ['backlight', 'kiosk'] else 'invalid' }}
+    {{ value if (value | string) is match('^(auto|on|off|[0-9]{1,3})$') else 'invalid' }}
+
+automation:
+  - id: kiosk_panel_backlight
+    alias: "Kiosk: panel backlight schedule"
+    description: "Writes the wanted tablet backlight for the root bridge (auto by day, dim at night)."
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: time
+        at: "06:00:00"
+      - trigger: time
+        at: "21:30:00"
+      - trigger: time
+        at: "23:00:00"
+      - trigger: state
+        entity_id: input_select.panel_backlight_override
+      # hourly safety net (cheap: the bridge ignores unchanged values)
+      - trigger: time_pattern
+        minutes: "7"
+    variables:
+      evening_pct: 35
+      night_pct: 6
+      bright_pct: 80
+      now_t: "{{ now().strftime('%H:%M') }}"
+      scheduled: >-
+        {% if now_t >= '23:00' or now_t < '06:00' %}{{ night_pct }}
+        {% elif now_t >= '21:30' %}{{ evening_pct }}
+        {% else %}auto{% endif %}
+      override: "{{ states('input_select.panel_backlight_override') }}"
+      level: >-
+        {% if override == 'Auto' %}auto
+        {% elif override == 'Bright' %}{{ bright_pct }}
+        {% elif override == 'Dim' %}{{ night_pct }}
+        {% else %}{{ scheduled | trim }}{% endif %}
+    actions:
+      - action: shell_command.panel_bridge_write
+        data:
+          key: backlight
+          value: "{{ level | trim }}"
+
+  - id: kiosk_panel_lock
+    alias: "Kiosk: panel kiosk lock"
+    description: "Tells the root bridge whether to keep Fully Kiosk in the foreground."
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: input_boolean.panel_kiosk_lock
+    actions:
+      - action: shell_command.panel_bridge_write
+        data:
+          key: kiosk
+          value: "{{ 'off' if is_state('input_boolean.panel_kiosk_lock', 'off') else 'on' }}"

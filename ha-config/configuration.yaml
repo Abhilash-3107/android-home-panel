@@ -4,6 +4,19 @@ default_config:
 
 homeassistant:
   packages: !include_dir_named packages
+  # Kiosk auto-login (Phase 4c): only the tablet itself (localhost) logs in
+  # passwordless, and only as the non-admin "Panel" user. Everyone else gets
+  # the normal username/password login (second provider).
+  auth_providers:
+    - type: trusted_networks
+      trusted_networks:
+        - 127.0.0.1/32
+        - ::1/128
+      trusted_users:
+        127.0.0.1/32: 391d1702537a48989b8dc98582896574
+        "::1/128": 391d1702537a48989b8dc98582896574
+      allow_bypass_login: true
+    - type: homeassistant
 
 # Load frontend themes from the themes folder
 frontend:
