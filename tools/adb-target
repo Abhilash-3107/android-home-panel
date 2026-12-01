@@ -1,0 +1,9 @@
+#!/bin/bash
+# Prints the adb serial to use for the panel tablet: USB if attached, else Wi-Fi (auto-connects).
+# Use:  export ANDROID_SERIAL=$(tools/adb-target)
+USB=<usb-serial>
+WIFI=${PANEL_ADB_WIFI:-192.168.1.112:5555}
+if adb devices | grep -q "^$USB[[:space:]]*device"; then echo "$USB"; exit 0; fi
+adb devices | grep -q "^$WIFI[[:space:]]*device" || adb connect "$WIFI" >/dev/null 2>&1
+for i in 1 2 3; do adb devices | grep -q "^$WIFI[[:space:]]*device" && { echo "$WIFI"; exit 0; }; sleep 1; done
+echo "panel tablet not reachable over USB or Wi-Fi ($WIFI)" >&2; exit 1
