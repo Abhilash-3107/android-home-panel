@@ -85,7 +85,7 @@ Screenshot: `screens/p0-devopts.png`
 ### Step 2: Stock firmware (in progress)
 - Source: SamFw, https://samfw.com/firmware/SM-X210/XSG/X210XXU6DYD9 (from Samsung's FUS servers)
 - AP `X210XXU6DYD9`, CSC `X210OJM6DYDA` (OJM / XSG), binary rev 6, 5.31 GB, MD5 `fd9c6d16f12336020666bd1a55544466`
-- Downloading via Chrome. It will go to `~/tablet-panel/dl/firmware/` (gitignored).
+- Downloading via Chrome. It will go to `~/Projects/tablet-panel/dl/firmware/` (gitignored).
 
 ### Step 3: Magisk
 - Magisk v31.1 from github.com/topjohnwu/Magisk releases, sha256 `89cefac0…26ac6e7` (matches release digest)
@@ -184,7 +184,7 @@ adb shell su -mm -c 'touch /data/adb/ha/disable; pkill -f "[v]env/bin/hass"; /da
 
 ### Onboarding & first integrations (2026-12-02)
 - The user onboarded HA: owner, location Mumbai, Asia/Kolkata, metric, INR. Onboarding added **Met.no** (`weather.home`), Radio Browser, Google Translate TTS and Shopping list.
-- Long-lived token `claude-mac` saved by the user to `~/tablet-panel/.ha_token` (chmod 600, gitignored). Revoke in HA → Profile → Security.
+- Long-lived token `claude-mac` saved by the user to `~/Projects/tablet-panel/.ha_token` (chmod 600, gitignored). Revoke in HA → Profile → Security.
 - Helpers: `tools/ha` (REST), `tools/chroot-py` (run a Python script in the chroot as homeassistant).
 - WiZ: LAN broadcast found 1 bulb, **192.168.1.114** (mac <bulb-mac>, Tunable White 3000–6500 K, no colour).
   Added through the config flow, giving `light.wiz_tunable_white_bc598e`.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Deploy ~/tablet-panel/ha-config/ into the tablet's HA config dir, validate, then restart or reload.
+# Deploy ~/Projects/tablet-panel/ha-config/ into the tablet's HA config dir, validate, then restart or reload.
 # usage: tools/deploy-config [restart|reload|none]   (default: restart)
 set -euo pipefail
 cd "$(dirname "$0")/.."
