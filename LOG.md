@@ -103,3 +103,9 @@ Screenshot: `screens/p0-devopts.png`
 ### Next: Step 4 (bootloader unlock, WIPES) needs an explicit "go"
 - 2026-12-02: User confirmed **root** after hearing the trade-offs (Widevine L3, so Netflix/Prime/Hotstar SD; integrity check fails; Knox trips permanently). Browsing, YouTube HD and Spotify are unaffected. User is doing the bootloader unlock by hand.
 - Note: the first attempt landed in Download mode (short press). No change was made; exited with Vol Down + Side for 7 s or more.
+
+### Step 4: Bootloader unlocked (2026-12-02, done by the user, data wiped)
+- `ro.boot.flash.locked=0`, verifiedbootstate `orange`, warranty_bit still `0` (it trips when the custom image boots), KG `Checking`.
+- Developer options → OEM unlocking: "Bootloader already unlocked". Safe to flash.
+- After the wipe, disabled the updater again (`com.wssyncmldm`, `com.sec.android.soagent`), set `ota_disable_automatic_update=1` and `stay_on_while_plugged_in=7`.
+- Next: user flashes `magisk_patched-31100_HTc1e.tar` in the Odin AP slot on a Windows PC (ODIN-STEPS.md Part B).
