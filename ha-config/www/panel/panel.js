@@ -1,29 +1,42 @@
 /*
- * Home panel frontend module v2 — "HomeView" style (loaded via frontend.extra_module_url).
+ * Home panel frontend module v3 — Apple-grade wall panel (loaded via frontend.extra_module_url). Rules: ~/tablet-panel/DESIGN.md
  *
- *  custom:panel-hero-card      big clock, date, weather now (no card chrome, sits on the wallpaper)
- *  custom:panel-forecast-card  glass card: hourly strip + daily rows with range bars
- *  custom:panel-tiles-card     Apple-Home accessory tiles (tap = toggle/run, long-press = control sheet)
- *  custom:panel-media-card     Spotify now playing: artwork, progress, controls, volume, device picker
- *  custom:panel-ambient-card   invisible; after N s idle shows a full-screen "Flow" face (tap to wake)
+ *  custom:panel-hero-card      clock (rolling digits), date, weather now; ⋯ / long-press clock = Settings sheet
+ *  custom:panel-forecast-card  glass card: hourly strip + daily range bars
+ *  custom:panel-media-card     Now Playing: artwork, progress, transport, volume + "Play On" route button
+ *  custom:panel-lights-card    "Lights ›" section (opens Lights sheet with scenes) + lamp tiles (tap = toggle, hold = controls)
+ *  custom:panel-ambient-card   invisible; idle "Flow" face, pixel shift
  *
- * Motion: spring easing via CSS linear(), in-place DOM updates (no re-render flicker), staggered entrance,
- * press-to-shrink, sheet zooms out of the tile, crossfading artwork. Honours prefers-reduced-motion.
+ * One body-level sheet (form sheet over a dimmed page) with in-sheet navigation: lights › lamp, settings, play-on.
+ * Night: the backlight is dimmed by packages/kiosk.yaml (Phase 4c); the idle face additionally softens at night.
+ * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
+ * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "2.0.2";
+const PANEL_VERSION = "3.0.1";
 
-/* ---------- global: font + motion tokens ---------- */
+/* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
+function spring(d, bounce) {
+  const w0 = (2 * Math.PI) / d, z = 1 - bounce;
+  const x = z < 1
+    ? (t) => { const wd = w0 * Math.sqrt(1 - z * z); return 1 - Math.exp(-z * w0 * t) * (Math.cos(wd * t) + ((z * w0) / wd) * Math.sin(wd * t)); }
+    : (t) => 1 - Math.exp(-w0 * t) * (1 + w0 * t);
+  let T = 0.05;
+  for (let t = 0; t <= d * 4; t += 0.002) if (Math.abs(1 - x(t)) > 0.002) T = t;
+  const n = 40, pts = [];
+  for (let i = 0; i < n; i++) pts.push(+x((T * i) / n).toFixed(4));
+  pts.push(1);
+  return [`linear(${pts.join(",")})`, `${Math.round(T * 1000)}ms`];
+}
+const SPRINGS = { smooth: [0.5, 0], snappy: [0.35, 0.15], sheet: [0.5, 0.12], bouncy: [0.55, 0.28] };
+
 (() => {
   if (document.getElementById("panel-global-style")) return;
+  const vars = Object.entries(SPRINGS).map(([k, [d, b]]) => { const [c, ms] = spring(d, b); return `--spring-${k}:${c};--dur-${k}:${ms};`; }).join("");
   const st = document.createElement("style");
   st.id = "panel-global-style";
   st.textContent = `
     @font-face{font-family:"Inter";src:url("/local/panel/InterVariable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap;}
-    :root{
-      --spring: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001);
-      --spring-bouncy: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
-      --ease-out-quint: cubic-bezier(.22,1,.36,1);
-    }`;
+    :root{ ${vars} --spring: var(--spring-smooth); --ease-out: cubic-bezier(.22,1,.36,1); --ease-in: cubic-bezier(.4,0,1,1); }`;
   document.head.appendChild(st);
 })();
 
@@ -31,6 +44,15 @@ const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const haptic = () => { try { navigator.vibrate?.(8); } catch (_) {} };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const r0 = (n) => (n == null || isNaN(n) ? "–" : Math.round(n));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const navigate = (path) => { history.pushState(null, "", path); dispatchEvent(new CustomEvent("location-changed")); };
+
+/* per-device preferences (convenience only; page works without storage) */
+const Prefs = {
+  d: { idle: 120, nightDim: true },
+  get(k) { try { const v = JSON.parse(localStorage.getItem("panel.prefs") || "{}")[k]; return v ?? this.d[k]; } catch (_) { return this.d[k]; } },
+  set(k, v) { try { const o = JSON.parse(localStorage.getItem("panel.prefs") || "{}"); o[k] = v; localStorage.setItem("panel.prefs", JSON.stringify(o)); } catch (_) { this.d[k] = v; } Ambient.kick(); Veil.update(); },
+};
 
 const WX = {
   "clear-night": ["mdi:weather-night", "#c7d2fe"], cloudy: ["mdi:weather-cloudy", "#e5e7eb"],
@@ -71,68 +93,537 @@ function kelvinRgb(k) {
   const c = (v) => Math.max(0, Math.min(255, Math.round(v)));
   return `rgb(${c(r)},${c(g)},${c(b)})`;
 }
+const COLOR_MODES = ["rgb", "rgbw", "rgbww", "hs", "xy"];
 const lightColor = (st) => {
   const a = st?.attributes || {};
-  if (a.rgb_color && ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(a.color_mode)) return `rgb(${a.rgb_color.join(",")})`;
+  if (a.rgb_color && COLOR_MODES.includes(a.color_mode)) return `rgb(${a.rgb_color.join(",")})`;
   if (a.color_temp_kelvin) return kelvinRgb(a.color_temp_kelvin);
-  return "#ffb340";
+  return "#ffcc4d";
 };
+const briPct = (st) => (st?.state === "on" ? Math.max(1, Math.round(((st.attributes.brightness ?? 255) / 255) * 100)) : 0);
+const lightStatus = (st) => (!st || st.state === "unavailable" ? "No Response" : st.state === "on" ? `${briPct(st)}%` : "Off");
 
-/* shared CSS: glass material + host motion */
+/* press + long-press on any element; long-press passes the element rect */
+function bindPress(el, { onTap, onLong, longMs = 450 }) {
+  let timer = null, long = false, sx = 0, sy = 0, down = false;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button > 0) return;
+    long = false; down = true; sx = e.clientX; sy = e.clientY; el.classList.add("down");
+    if (onLong) timer = setTimeout(() => { long = true; down = false; el.classList.remove("down"); haptic(); onLong(el.getBoundingClientRect()); }, longMs);
+  });
+  const cancel = () => { clearTimeout(timer); down = false; el.classList.remove("down"); };
+  el.addEventListener("pointermove", (e) => { if (down && Math.hypot(e.clientX - sx, e.clientY - sy) > 12) cancel(); });
+  el.addEventListener("pointercancel", cancel); el.addEventListener("pointerleave", cancel);
+  el.addEventListener("pointerup", () => { const was = down; cancel(); if (was && !long) onTap?.(el.getBoundingClientRect()); });
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onTap?.(el.getBoundingClientRect()); } });
+}
+
+/* gesture-driven slider: relative drag, tap-to-position, rubber-band past the ends */
+function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300 }) {
+  let start = null, v0 = 0, moved = false, last = 0, p = 0;
+  const pos = (e) => (axis === "x" ? e.clientX : e.clientY);
+  const abs = (e) => { const r = el.getBoundingClientRect(); return axis === "x" ? ((e.clientX - r.left) / r.width) * 100 : ((r.bottom - e.clientY) / r.height) * 100; };
+  const rubber = (over) => {
+    if (axis !== "y") return;
+    el.style.transformOrigin = over > 0 ? "50% 100%" : "50% 0%";
+    el.style.transform = over ? `scaleY(${1 + Math.min(0.07, Math.abs(over) / 500)})` : "";
+  };
+  el.addEventListener("pointerdown", (e) => { el.setPointerCapture(e.pointerId); start = pos(e); v0 = get(); moved = false; el.classList.add("drag"); });
+  el.addEventListener("pointermove", (e) => {
+    if (start == null) return;
+    const r = el.getBoundingClientRect(), size = axis === "x" ? r.width : r.height;
+    let d = ((pos(e) - start) / size) * 100; if (axis === "y") d = -d;
+    if (Math.abs(pos(e) - start) > 5) moved = true;
+    if (!moved) return;
+    const raw = v0 + d; p = Math.round(clamp(raw, 0, 100));
+    rubber(raw > 100 ? raw - 100 : raw < 0 ? raw : 0);
+    onInput(p);
+    if (Date.now() - last > throttle) { last = Date.now(); onCommit(p, false); }
+  });
+  const end = (e) => {
+    if (start == null) return;
+    start = null; el.classList.remove("drag"); rubber(0);
+    if (!moved) { p = Math.round(clamp(abs(e), 0, 100)); onInput(p); }
+    onCommit(p, true);
+  };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+}
+
+/* ---------- shared CSS ---------- */
 const GLASS = `
   .glass { position:relative; border-radius: var(--panel-radius, 26px); overflow:hidden; isolation:isolate;
     background: var(--glass-bg, rgba(255,255,255,.14));
     backdrop-filter: blur(30px) saturate(170%); -webkit-backdrop-filter: blur(30px) saturate(170%);
     border: 1px solid var(--glass-border, rgba(255,255,255,.22));
-    box-shadow: inset 0 1px 0 var(--glass-hi, rgba(255,255,255,.35)), inset 0 0 0 0.5px rgba(255,255,255,.05), 0 12px 36px var(--glass-shadow, rgba(0,0,0,.18)); }
+    box-shadow: inset 0 1px 0 var(--glass-hi, rgba(255,255,255,.35)), 0 10px 30px var(--glass-shadow, rgba(0,0,0,.18)); }
   .glass::before { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; z-index:-1;
-    background: linear-gradient(140deg, rgba(255,255,255,.20) 0%, rgba(255,255,255,0) 36%, rgba(255,255,255,0) 72%, rgba(255,255,255,.07) 100%); }
+    background: linear-gradient(150deg, rgba(255,255,255,.16) 0%, rgba(255,255,255,0) 34%, rgba(255,255,255,0) 74%, rgba(255,255,255,.06) 100%); }
+`;
+const BASE = `
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; text-align: inherit; }
+  .press { transition: transform var(--dur-snappy) var(--spring-snappy), background-color .35s var(--ease-out), color .35s var(--ease-out), opacity .35s var(--ease-out); }
+  .press:active, .press.down { transform: scale(.96); transition-duration: .12s, .35s, .35s, .35s; transition-timing-function: var(--ease-out); }
+  .cap { font-size: 13px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; }
 `;
 const HOST = `
   :host { display:block; height:100%; font-family: var(--panel-font, Inter, system-ui, sans-serif); color: var(--panel-fg, #fff);
     font-feature-settings: "tnum" 1, "cv11" 1, "ss01" 1; -webkit-font-smoothing: antialiased;
-    animation: panel-in .9s var(--spring) var(--panel-delay, 0ms) both, panel-drift 1200s ease-in-out 2s infinite alternate; }
-  @keyframes panel-in { from { opacity:0; scale:.94; } to { opacity:1; scale:1; } }
-  @keyframes panel-drift { 0%{translate:0 0} 25%{translate:3px -2px} 50%{translate:-2px 3px} 75%{translate:-3px -1px} 100%{translate:2px 2px} }
-  @media (prefers-reduced-motion: reduce) { :host { animation: none; } }
+    translate: var(--pxs-x, 0px) var(--pxs-y, 0px); transition: translate 3s var(--ease-out);
+    animation: panel-in var(--dur-smooth) var(--spring-smooth) var(--panel-delay, 0ms) both; }
+  @keyframes panel-in { from { opacity:0; transform: scale(.97); } to { opacity:1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { :host { animation: panel-fade .4s ease both; transition: none; } @keyframes panel-fade { from { opacity:0 } } }
   .muted { color: var(--panel-fg-2, rgba(255,255,255,.72)); }
-  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-  .press { transition: scale .5s var(--spring), background-color .35s var(--ease-out-quint), color .35s var(--ease-out-quint); }
-  .press:active, .press.down { scale: .94; transition-duration: .12s; }
+  ${BASE}
 `;
 
+/* lamp tile (Home-app accessory tile), shared by the main page and the Lights sheet */
+const TILE_CSS = `
+  .lamp { position:relative; display:flex; align-items:center; gap: 14px; box-sizing:border-box; padding: 0 16px; min-height: 88px; width:100%;
+          border-radius: 24px; user-select:none; -webkit-user-select:none; touch-action: manipulation; }
+  .lamp.flat { background: var(--sh-fill, rgba(255,255,255,.1)); }
+  .lamp.on { background: rgba(255,255,255,.94); color: #1d1d1f; }
+  .lamp .ic { width: 52px; height: 52px; flex-shrink:0; border-radius: 26px; display:flex; align-items:center; justify-content:center;
+              background: rgba(255,255,255,.16); transition: background-color .4s var(--ease-out), color .4s var(--ease-out); }
+  .lamp.flat:not(.on) .ic { background: var(--sh-fill-2, rgba(255,255,255,.14)); }
+  .lamp .ic ha-icon { --mdc-icon-size: 28px; }
+  .lamp.on .ic { background: var(--lc, #ffcc4d); color: #1d1d1f; }
+  .lamp .tx { min-width:0; flex:1; }
+  .lamp .nm { font-size: 17px; font-weight: 600; letter-spacing: -.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .lamp .st { font-size: 15px; font-weight: 500; opacity: .66; margin-top: 2px; }
+  .lamp .more { width: 44px; height: 44px; margin-right: -8px; border-radius: 22px; display:flex; align-items:center; justify-content:center; opacity:.55; }
+  .lamp .more ha-icon { --mdc-icon-size: 22px; }
+`;
+function lampTile({ entity, name, icon }, { flat = false, more = false, onOpen } = {}) {
+  const el = document.createElement("div");
+  el.className = `lamp press${flat ? " flat" : " glass"}`;
+  el.setAttribute("role", "button"); el.tabIndex = 0;
+  el.innerHTML = `<div class="ic"><ha-icon icon="${esc(icon || "mdi:lightbulb")}"></ha-icon></div>
+    <div class="tx"><div class="nm">${esc(name || entity)}</div><div class="st"></div></div>
+    ${more ? '<button class="more" aria-label="Controls"><ha-icon icon="mdi:chevron-right"></ha-icon></button>' : ""}`;
+  let pendingUntil = 0;
+  bindPress(el, {
+    onTap: () => { haptic(); el.classList.toggle("on"); pendingUntil = Date.now() + 2500; Panel.hass?.callService("light", "toggle", { entity_id: entity }); },
+    onLong: (rect) => onOpen?.(rect),
+  });
+  const mb = el.querySelector(".more");
+  if (mb) {
+    mb.addEventListener("pointerdown", (e) => e.stopPropagation());
+    mb.addEventListener("pointerup", (e) => e.stopPropagation());
+    mb.addEventListener("click", (e) => { e.stopPropagation(); haptic(); onOpen?.(el.getBoundingClientRect()); });
+  }
+  el.update = (hass) => {
+    const st = hass.states[entity];
+    const on = st?.state === "on";
+    if (Date.now() > pendingUntil || on === el.classList.contains("on")) { pendingUntil = 0; el.classList.toggle("on", on); }
+    el.style.setProperty("--lc", on ? lightColor(st) : "transparent");
+    const s = el.querySelector(".st"), t = lightStatus(st);
+    if (s.textContent !== t) s.textContent = t;
+  };
+  return el;
+}
+
+/* ---------- global hass + night veil + pixel shift ---------- */
+const Panel = {
+  hass: null,
+  setHass(hs) { if (hs === this.hass) return; this.hass = hs; Sheet.sync(); },
+};
+const Veil = { // burn-in pixel shift + night window (backlight itself is dimmed by packages/kiosk.yaml)
+  on: false,
+  ensure() { if (this.on) return; this.on = true; setInterval(() => this.shift(), 180e3); },
+  night() { const H = new Date().getHours(), c = Ambient.cfg || {}; return H >= (c.dim_from ?? 23) || H < (c.dim_until ?? 6); },
+  update() { if (Ambient.shown) Ambient.paint(); },
+  shift() { // discrete ±3 px shift every 3 min; no continuous animation under the glass
+    const r = () => `${Math.round(Math.random() * 6 - 3)}px`;
+    document.documentElement.style.setProperty("--pxs-x", r()); document.documentElement.style.setProperty("--pxs-y", r());
+  },
+};
+
+/* ---------- the sheet: one at a time, pages pushed inside it ---------- */
+const SHEET_CSS = `
+  :host { position:fixed; inset:0; z-index: 9; pointer-events:none; font-family: var(--panel-font, Inter, system-ui, sans-serif);
+          color: var(--sh-fg); font-feature-settings: "tnum" 1, "cv11" 1; -webkit-font-smoothing: antialiased;
+          --sh-fg: var(--panel-sheet-fg, #fff); --sh-fg-2: var(--panel-sheet-fg-2, rgba(235,235,245,.6)); --sh-fg-3: var(--panel-sheet-fg-3, rgba(235,235,245,.3));
+          --sh-bg: var(--panel-sheet-bg, rgba(30,30,34,.74)); --sh-group: var(--panel-sheet-group, rgba(255,255,255,.07));
+          --sh-fill: var(--panel-sheet-fill, rgba(118,118,128,.24)); --sh-fill-2: var(--panel-sheet-fill-2, rgba(118,118,128,.32));
+          --sh-sep: var(--panel-sheet-sep, rgba(84,84,88,.5)); --sh-thumb: var(--panel-sheet-thumb, #636366); }
+  ${BASE}
+  .dim { position:absolute; inset:0; background: rgba(0,0,0,.35); opacity:0; transition: opacity .35s var(--ease-out); }
+  :host(.open) { pointer-events:auto; }
+  :host(.open) .dim { opacity:1; }
+  .sheet { position:absolute; left:50%; top:50%; width: 600px; height: min(var(--sh-h, 600px), calc(100vh - 48px)); max-width: calc(100vw - 32px);
+           translate: -50% -50%; box-sizing:border-box; border-radius: 34px; overflow:hidden; display:flex; flex-direction:column;
+           background: var(--sh-bg); backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
+           box-shadow: inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 30px 80px rgba(0,0,0,.35);
+           opacity:0; transform: translate(var(--ox,0px), var(--oy,0px)) scale(var(--os,.9));
+           transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out), height var(--dur-smooth) var(--spring-smooth); will-change: transform; }
+  :host(.open) .sheet { opacity:1; transform: translate(0, var(--dy, 0px)) scale(1); }
+  .sheet.drag { transition: none; }
+  .grab { position:absolute; top: 7px; left: 50%; width: 40px; height: 5px; margin-left:-20px; border-radius: 3px; background: var(--sh-fg-3); }
+  header { flex-shrink:0; height: 76px; display:grid; grid-template-columns: 64px 1fr 64px; align-items:center; padding: 6px 14px 0; touch-action:none; }
+  .lead { width: 48px; height: 48px; border-radius: 24px; background: var(--sh-fill); display:flex; align-items:center; justify-content:center; }
+  .lead ha-icon { --mdc-icon-size: 24px; }
+  .ttl { text-align:center; font-size: 19px; font-weight: 600; letter-spacing: -.3px; transition: opacity .2s; }
+  .pages { position:relative; flex:1; overflow:hidden; }
+  .page { position:absolute; inset:0; overflow-y:auto; overscroll-behavior: contain; padding: 4px 28px 28px; box-sizing:border-box;
+          transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); scrollbar-width:none; }
+  .page::-webkit-scrollbar { display:none; }
+  .page.right { transform: translateX(100%); }
+  .page.left { transform: translateX(-28%); opacity: 0; }
+  .sub { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); text-align:center; margin: -6px 0 18px; }
+  .sec { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--sh-fg-2); margin: 22px 4px 10px; }
+  .sec:first-child { margin-top: 6px; }
+  .foot { font-size: 13px; font-weight: 500; color: var(--sh-fg-2); margin: 8px 4px 0; line-height: 1.4; }
+  /* scenes */
+  .scenes { display:grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .scene { height: 112px; border-radius: 22px; padding: 14px; box-sizing:border-box; display:flex; flex-direction:column; justify-content:space-between;
+           background: var(--sh-fill); }
+  .scene .si { width: 44px; height: 44px; border-radius: 22px; display:flex; align-items:center; justify-content:center; background: var(--sh-fill-2);
+               transition: background-color .4s var(--ease-out), color .4s var(--ease-out); }
+  .scene .si ha-icon { --mdc-icon-size: 24px; }
+  .scene .sn { font-size: 16px; font-weight: 600; }
+  .scene.active { background: rgba(255,255,255,.94); color:#1d1d1f; }
+  .scene.active .si { background: #ffcc4d; color: #1d1d1f; }
+  .scene.ran { animation: ran var(--dur-bouncy) var(--spring-bouncy); }
+  @keyframes ran { from { transform: scale(.9); } to { transform: none; } }
+  .lamps { display:flex; flex-direction:column; gap: 12px; }
+  ${TILE_CSS}
+  .lamp.on .more { color:#1d1d1f; }
+  .lamp.flat.on, .scene.active, .pw.on { box-shadow: 0 4px 18px rgba(0,0,0,.10); }
+  /* light detail */
+  .ld { display:grid; grid-template-columns: 168px 1fr; gap: 0 36px; align-items:start; padding-top: 6px; }
+  .bv { font-size: 40px; font-weight: 600; letter-spacing: -1px; text-align:center; margin-bottom: 14px; }
+  .pill { position:relative; width: 168px; height: 380px; border-radius: 44px; overflow:hidden; background: var(--sh-fill); touch-action:none;
+          transition: transform var(--dur-bouncy) var(--spring-bouncy); }
+  .pill.drag { transition: none; }
+  .pill .pf { position:absolute; inset:0; background: var(--lc, #fff); transform-origin: 50% 100%; transform: scaleY(0);
+              transition: transform var(--dur-smooth) var(--spring-smooth), background-color .4s var(--ease-out); }
+  .pill.drag .pf { transition: background-color .4s; }
+  .pill ha-icon { position:absolute; left:0; right:0; bottom: 26px; margin:0 auto; width:36px; height:36px; --mdc-icon-size: 36px; color: rgba(29,29,31,.55); pointer-events:none; }
+  .pill.off ha-icon { color: var(--sh-fg-2); }
+  .opts { display:flex; flex-direction:column; }
+  .sws { display:flex; flex-wrap:wrap; gap: 12px; }
+  .sw { width: 56px; height: 56px; border-radius: 28px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08), 0 3px 10px rgba(0,0,0,.18); position:relative; }
+  .sw::after { content:""; position:absolute; inset:-5px; border-radius: 50%; border: 3px solid var(--sh-fg); opacity:0; transform: scale(.85);
+               transition: opacity .25s var(--ease-out), transform var(--dur-snappy) var(--spring-snappy); }
+  .sw.sel::after { opacity:1; transform: none; }
+  .pw { margin-top: 26px; height: 60px; border-radius: 30px; display:flex; align-items:center; justify-content:center; gap: 10px; font-size: 17px; font-weight: 600;
+        background: var(--sh-fill); }
+  .pw ha-icon { --mdc-icon-size: 22px; }
+  .pw.on { background: rgba(255,255,255,.94); color:#1d1d1f; }
+  /* grouped list (settings, play on) */
+  .group { background: var(--sh-group); border-radius: 20px; overflow:hidden; }
+  .row { min-height: 60px; display:flex; align-items:center; gap: 14px; padding: 0 18px; box-sizing:border-box; width:100%; font-size: 17px; font-weight: 500; position:relative; }
+  .row + .row::before { content:""; position:absolute; top:0; left: 18px; right:0; height: 1px; background: var(--sh-sep); transform: scaleY(.5); }
+  .row .lbl { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row .ri { --mdc-icon-size: 24px; opacity:.85; }
+  .row .chk { --mdc-icon-size: 24px; color: #0a84ff; opacity:0; transition: opacity .2s; }
+  .row.sel .chk { opacity:1; }
+  .row .chev { --mdc-icon-size: 22px; color: var(--sh-fg-3); }
+  .row.btn:active { background: var(--sh-fill); }
+  .row .val { color: var(--sh-fg-2); }
+  .seg { position:relative; display:grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: 44px; padding: 3px; border-radius: 13px; background: var(--sh-fill); }
+  .seg.wide { width: 100%; box-sizing:border-box; }
+  .seg .th { position:absolute; top:3px; bottom:3px; left:3px; border-radius: 10px; background: var(--sh-thumb); box-shadow: 0 3px 8px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04);
+             width: calc((100% - 6px) / var(--n)); transform: translateX(calc(100% * var(--i, 0))); transition: transform var(--dur-snappy) var(--spring-snappy); }
+  .seg button { position:relative; z-index:1; font-size: 15px; font-weight: 600; border-radius: 10px; text-align:center; }
+  .sw2 { position:relative; width: 64px; height: 39px; border-radius: 20px; background: var(--sh-fill-2); flex-shrink:0; transition: background-color .3s var(--ease-out); }
+  .sw2::after { content:""; position:absolute; top: 3px; left: 3px; width: 33px; height: 33px; border-radius: 17px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.18);
+                transition: transform var(--dur-snappy) var(--spring-snappy); }
+  .sw2.on { background: #34c759; }
+  .sw2.on::after { transform: translateX(25px); }
+  .ver { text-align:center; font-size: 12px; color: var(--sh-fg-3); margin-top: 22px; }
+  @media (prefers-reduced-motion: reduce) {
+    .sheet { transform: none !important; transition: opacity .25s ease; }
+    .page { transition: opacity .25s ease; } .page.right, .page.left { transform: none; opacity: 0; }
+  }
+`;
+
+const DEV_ICON = (n) => /macbook|mac|laptop|pc|computer/i.test(n) ? "mdi:laptop" : /tab|ipad|panel|sm-x/i.test(n) ? "mdi:tablet" : /phone|iphone|pixel/i.test(n) ? "mdi:cellphone" : /tv|cast/i.test(n) ? "mdi:television" : "mdi:speaker";
+
+const Pages = {
+  /* Lights: scenes + every lamp (Home's "Lights" category view) */
+  lights(p) {
+    const el = document.createElement("div");
+    el.innerHTML = `<div class="sub"></div>
+      ${p.scenes?.length ? `<div class="sec">Scenes</div><div class="scenes">${p.scenes.map((s, i) => `
+        <button class="scene press" data-i="${i}"><div class="si"><ha-icon icon="${esc(s.icon)}"></ha-icon></div><div class="sn">${esc(s.name)}</div></button>`).join("")}</div>` : ""}
+      <div class="sec">Lights</div><div class="lamps"></div>`;
+    const tiles = (p.lights || []).map((l) => lampTile(l, { flat: true, more: true, onOpen: () => Sheet.push({ type: "light", ...l }) }));
+    tiles.forEach((t) => el.querySelector(".lamps").appendChild(t));
+    el.querySelectorAll(".scene").forEach((b) => b.addEventListener("click", () => {
+      const s = p.scenes[+b.dataset.i]; haptic();
+      b.classList.remove("ran"); void b.offsetWidth; b.classList.add("ran");
+      Panel.hass.callService(s.entity.split(".")[0], "turn_on", { entity_id: s.entity });
+    }));
+    const match = (s, hass) => s.match && Object.entries(s.match).every(([e, [state, bri, k]]) => {
+      const st = hass.states[e]; if (!st || st.state !== state) return false;
+      if (state !== "on") return true;
+      return (bri == null || Math.abs(briPct(st) - bri) <= 4) && (k == null || (st.attributes.color_mode === "color_temp" && Math.abs(st.attributes.color_temp_kelvin - k) <= 200));
+    });
+    return { title: "Lights", h: 120 + 112 + 44 + (p.lights || []).length * 100 + 40 + 76, el, sync(hass) {
+      tiles.forEach((t) => t.update(hass));
+      const n = (p.lights || []).filter((l) => hass.states[l.entity]?.state === "on").length;
+      el.querySelector(".sub").textContent = n ? `${n} ${n === 1 ? "Light" : "Lights"} On` : "All Off";
+      el.querySelectorAll(".scene").forEach((b) => b.classList.toggle("active", !!match(p.scenes[+b.dataset.i], hass)));
+    } };
+  },
+
+  /* one lamp: big brightness pill (fills with the lamp's colour), white + colour swatches, power */
+  light(p) {
+    const el = document.createElement("div");
+    const st0 = Panel.hass.states[p.entity], a = st0?.attributes || {};
+    const kmin = a.min_color_temp_kelvin, kmax = a.max_color_temp_kelvin;
+    const ks = kmin ? [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round((kmin + (kmax - kmin) * f) / 100) * 100) : [];
+    const colour = (a.supported_color_modes || []).some((m) => COLOR_MODES.includes(m));
+    const C = [[255, 69, 58], [255, 159, 10], [255, 214, 10], [48, 209, 88], [100, 210, 255], [10, 132, 255], [94, 92, 230], [255, 55, 95]];
+    el.innerHTML = `<div class="sub"></div><div class="ld">
+      <div><div class="bv"></div><div class="pill"><div class="pf"></div><ha-icon icon="${esc(p.icon || "mdi:lightbulb")}"></ha-icon></div></div>
+      <div class="opts">
+        ${ks.length ? `<div class="sec">White</div><div class="sws">${ks.map((k) => `<button class="sw" data-k="${k}" style="background:${kelvinRgb(k)}" aria-label="${k} K"></button>`).join("")}</div>` : ""}
+        ${colour ? `<div class="sec">Colour</div><div class="sws">${C.map((c) => `<button class="sw" data-c="${c}" style="background:rgb(${c})" aria-label="colour"></button>`).join("")}</div>` : ""}
+        <button class="pw press"><ha-icon icon="mdi:power"></ha-icon><span></span></button>
+      </div></div>`;
+    const call = (svc, data = {}) => Panel.hass.callService("light", svc, { entity_id: p.entity, ...data });
+    const $ = (s) => el.querySelector(s);
+    let dragging = false, cur = 0;
+    const show = (v) => { cur = v; $(".pf").style.transform = `scaleY(${v / 100})`; $(".bv").textContent = v ? `${v}%` : "Off"; $(".pill").classList.toggle("off", v < 12); };
+    bindSlider($(".pill"), {
+      axis: "y", get: () => cur,
+      onInput: (v) => { dragging = true; show(v); },
+      onCommit: (v, final) => { if (final) { dragging = false; haptic(); } v <= 0 ? call("turn_off") : call("turn_on", { brightness_pct: v }); },
+    });
+    el.querySelectorAll("[data-k]").forEach((b) => b.addEventListener("click", () => { haptic(); call("turn_on", { color_temp_kelvin: +b.dataset.k }); }));
+    el.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => { haptic(); call("turn_on", { rgb_color: b.dataset.c.split(",").map(Number) }); }));
+    $(".pw").addEventListener("click", () => { haptic(); call("toggle"); });
+    return { title: p.name || a.friendly_name, h: 620, el, sync(hass) {
+      const st = hass.states[p.entity]; if (!st) return;
+      const on = st.state === "on", sa = st.attributes;
+      $(".sub").textContent = st.state === "unavailable" ? "No Response" : on ? (sa.color_mode === "color_temp" ? `${sa.color_temp_kelvin} K` : "Colour") : "Off";
+      $(".pill").style.setProperty("--lc", on ? lightColor(st) : "#fff");
+      if (!dragging) show(briPct(st));
+      $(".pw").classList.toggle("on", on); $(".pw span").textContent = on ? "Turn Off" : "Turn On";
+      el.querySelectorAll("[data-k]").forEach((b) => b.classList.toggle("sel", on && sa.color_mode === "color_temp" && Math.abs(+b.dataset.k - sa.color_temp_kelvin) < 260));
+      el.querySelectorAll("[data-c]").forEach((b) => b.classList.toggle("sel", on && COLOR_MODES.includes(sa.color_mode) && b.dataset.c === sa.rgb_color?.join(",")));
+    } };
+  },
+
+  /* Settings: appearance override (automatic by default), idle screen, night dim, more */
+  settings(p) {
+    const el = document.createElement("div");
+    const APP = ["Automatic", "Light", "Dark"], IDLE = [[60, "1 min"], [120, "2 min"], [300, "5 min"], [0, "Never"]];
+    const seg = (cls, labels) => `<div class="seg wide ${cls}" style="--n:${labels.length}"><div class="th"></div>${labels.map((l, i) => `<button data-i="${i}">${esc(l)}</button>`).join("")}</div>`;
+    const bl = p.backlight || "input_select.panel_backlight_override", BL = Panel.hass.states[bl]?.attributes.options || [];
+    el.innerHTML = `
+      <div class="sec">Appearance</div>${seg("app", APP)}
+      <div class="foot">Automatic switches to Dark at sunset and to Light at sunrise.</div>
+      ${BL.length ? `<div class="sec">Brightness</div>${seg("bl", BL)}
+      <div class="foot">Schedule dims the screen in the evening and again late at night.</div>` : ""}
+      <div class="sec">Idle Screen</div>${seg("idle", IDLE.map((x) => x[1]))}
+      <div class="group" style="margin-top:12px">
+        <div class="row"><span class="lbl">Dim at Night</span><button class="sw2" aria-label="Dim at night"></button></div>
+        <button class="row btn" data-a="preview"><span class="lbl">Show Idle Screen Now</span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>
+      </div>
+      <div class="foot">The idle screen appears when the panel hasn't been touched. Dim at Night softens it from 23:00 to 06:00.</div>
+      <div class="group" style="margin-top:22px">
+        <button class="row btn" data-a="more"><ha-icon class="ri" icon="mdi:view-grid-outline"></ha-icon><span class="lbl">More</span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>
+      </div>
+      <div class="ver">Panel ${PANEL_VERSION}</div>`;
+    const ent = p.appearance || "input_select.panel_appearance";
+    el.querySelectorAll(".app button").forEach((b) => b.addEventListener("click", () => {
+      haptic(); el.querySelector(".app").style.setProperty("--i", b.dataset.i);
+      if (Panel.hass.states[ent]) Panel.hass.callService("input_select", "select_option", { entity_id: ent, option: APP[+b.dataset.i] });
+    }));
+    el.querySelectorAll(".bl button").forEach((b) => b.addEventListener("click", () => {
+      haptic(); el.querySelector(".bl").style.setProperty("--i", b.dataset.i);
+      Panel.hass.callService("input_select", "select_option", { entity_id: bl, option: BL[+b.dataset.i] });
+    }));
+    const paintIdle = () => el.querySelector(".idle").style.setProperty("--i", Math.max(0, IDLE.findIndex((x) => x[0] === Prefs.get("idle"))));
+    el.querySelectorAll(".idle button").forEach((b) => b.addEventListener("click", () => { haptic(); Prefs.set("idle", IDLE[+b.dataset.i][0]); paintIdle(); }));
+    const sw = el.querySelector(".sw2");
+    const paintSw = () => sw.classList.toggle("on", !!Prefs.get("nightDim"));
+    sw.addEventListener("click", () => { haptic(); Prefs.set("nightDim", !Prefs.get("nightDim")); paintSw(); });
+    el.querySelector("[data-a=preview]").addEventListener("click", () => { Sheet.close(); setTimeout(() => Ambient.show(true), 350); });
+    el.querySelector("[data-a=more]").addEventListener("click", () => { Sheet.close(); navigate(p.more || "/dashboard-panel/more"); });
+    paintIdle(); paintSw();
+    return { title: "Settings", h: BL.length ? 752 : 640, el, sync(hass) {
+      const st = hass.states[ent];
+      el.querySelector(".app").style.opacity = st ? "" : ".4";
+      if (st) el.querySelector(".app").style.setProperty("--i", Math.max(0, APP.indexOf(st.state)));
+      const b = hass.states[bl]; if (b && el.querySelector(".bl")) el.querySelector(".bl").style.setProperty("--i", Math.max(0, BL.indexOf(b.state)));
+    } };
+  },
+
+  /* Play On: Spotify Connect devices (the output-device control of a volume view) */
+  devices(p) {
+    const el = document.createElement("div");
+    el.innerHTML = `<div class="sub">Spotify Connect</div><div class="group"></div><div class="foot">Devices appear here when Spotify is open on them.</div>`;
+    let sig = null;
+    el.querySelector(".group").addEventListener("click", (e) => {
+      const r = e.target.closest("[data-src]"); if (!r) return;
+      haptic(); el.querySelectorAll(".row").forEach((x) => x.classList.toggle("sel", x === r));
+      Panel.hass.callService("media_player", "select_source", { entity_id: p.entity, source: r.dataset.src });
+    });
+    return { title: "Play On", h: 260 + Math.max(1, (Panel.hass.states[p.entity]?.attributes.source_list || []).length) * 60, el, sync(hass) {
+      const a = hass.states[p.entity]?.attributes || {}, srcs = a.source_list || [], s = JSON.stringify(srcs);
+      if (s !== sig) {
+        sig = s;
+        el.querySelector(".group").innerHTML = srcs.length
+          ? srcs.map((x) => `<button class="row btn" data-src="${esc(x)}"><ha-icon class="ri" icon="${DEV_ICON(x)}"></ha-icon><span class="lbl">${esc(x)}</span><ha-icon class="chk" icon="mdi:check"></ha-icon></button>`).join("")
+          : `<div class="row"><span class="lbl val">No devices online</span></div>`;
+      }
+      el.querySelectorAll("[data-src]").forEach((x) => x.classList.toggle("sel", x.dataset.src === a.source));
+    } };
+  },
+};
+
+const Sheet = {
+  el: null, root: null, stack: [], origin: null,
+  get isOpen() { return !!this.el?.classList.contains("open"); },
+  ensure() {
+    if (this.el) return;
+    this.el = document.createElement("panel-sheet-host");
+    document.body.appendChild(this.el);
+    this.root = this.el.attachShadow({ mode: "open" });
+    this.root.innerHTML = `<style>${SHEET_CSS}</style><div class="dim"></div>
+      <div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>
+        <header><button class="lead press" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button><div class="ttl"></div><div></div></header>
+        <div class="pages"></div></div>`;
+    const $ = (s) => this.root.querySelector(s);
+    $(".dim").addEventListener("click", () => this.close());
+    $(".lead").addEventListener("click", () => { haptic(); this.stack.length > 1 ? this.back() : this.close(); });
+    addEventListener("keydown", (e) => { if (e.key === "Escape" && this.isOpen) this.close(); });
+    // swipe down to dismiss: follows the finger, release velocity decides
+    const sh = $(".sheet"), hd = $("header");
+    let y0 = null, samples = [];
+    const dragTarget = (e) => !e.target.closest("button");
+    const onDown = (e) => { if (!dragTarget(e)) return; y0 = e.clientY; samples = [[e.timeStamp, 0]]; hd.setPointerCapture(e.pointerId); sh.classList.add("drag"); };
+    hd.addEventListener("pointerdown", onDown); $(".grab").addEventListener("pointerdown", onDown);
+    hd.addEventListener("pointermove", (e) => {
+      if (y0 == null) return;
+      const dy = e.clientY - y0, v = dy > 0 ? dy : dy / 6; // rubber-band upwards
+      sh.style.setProperty("--dy", `${v}px`); $(".dim").style.opacity = String(clamp(1 - dy / 600, 0.3, 1));
+      samples.push([e.timeStamp, dy]); if (samples.length > 5) samples.shift();
+    });
+    const up = (e) => {
+      if (y0 == null) return;
+      const dy = e.clientY - y0, [t0, d0] = samples[0], vel = (dy - d0) / Math.max(1, e.timeStamp - t0);
+      y0 = null; sh.classList.remove("drag"); $(".dim").style.opacity = "";
+      if (dy > 140 || (vel > 0.5 && dy > 20)) this.close(true); else sh.style.setProperty("--dy", "0px");
+    };
+    hd.addEventListener("pointerup", up); hd.addEventListener("pointercancel", up);
+  },
+  _make(page) { const pg = Pages[page.type](page); pg.el.classList.add("page"); pg.page = page; return pg; },
+  _chrome() {
+    const $ = (s) => this.root.querySelector(s), top = this.stack[this.stack.length - 1];
+    $(".ttl").textContent = top.title;
+    $(".sheet").style.setProperty("--sh-h", `${top.h || 600}px`);
+    const deep = this.stack.length > 1;
+    $(".lead ha-icon").setAttribute("icon", deep ? "mdi:chevron-left" : "mdi:close");
+    $(".lead").setAttribute("aria-label", deep ? "Back" : "Close");
+  },
+  open(page, rect) {
+    if (!Panel.hass) return;
+    this.ensure();
+    const $ = (s) => this.root.querySelector(s), sh = $(".sheet"), pages = $(".pages");
+    pages.innerHTML = "";
+    const pg = this._make(page);
+    this.stack = [pg]; pages.appendChild(pg.el); this._chrome(); pg.sync(Panel.hass);
+    this.origin = rect || null;
+    // zoom out of the source element: start at its centre and roughly its width
+    sh.classList.add("drag");
+    this._toOrigin();
+    sh.getBoundingClientRect();
+    sh.classList.remove("drag");
+    Ambient.kick();
+    requestAnimationFrame(() => { sh.style.setProperty("--dy", "0px"); this.el.classList.add("open"); });
+  },
+  _toOrigin(swipe) {
+    const sh = this.root.querySelector(".sheet"), r = this.origin;
+    if (swipe) { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", `${innerHeight}px`); sh.style.setProperty("--os", "1"); return; }
+    if (r && !REDUCED) {
+      sh.style.setProperty("--ox", `${r.left + r.width / 2 - innerWidth / 2}px`); sh.style.setProperty("--oy", `${r.top + r.height / 2 - innerHeight / 2}px`);
+      sh.style.setProperty("--os", String(clamp(r.width / 600, 0.25, 0.9)));
+    } else { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", "24px"); sh.style.setProperty("--os", ".94"); }
+  },
+  push(page) {
+    const pages = this.root.querySelector(".pages"), cur = this.stack[this.stack.length - 1], pg = this._make(page);
+    pg.el.classList.add("right"); pages.appendChild(pg.el); pg.sync(Panel.hass);
+    this.stack.push(pg); this._chrome();
+    pg.el.getBoundingClientRect();
+    pg.el.classList.remove("right"); cur.el.classList.add("left");
+  },
+  back() {
+    if (this.stack.length < 2) return;
+    const top = this.stack.pop(), prev = this.stack[this.stack.length - 1];
+    top.el.classList.add("right"); prev.el.classList.remove("left"); prev.sync(Panel.hass); this._chrome();
+    setTimeout(() => top.el.remove(), 600);
+  },
+  close(swipe) {
+    if (!this.isOpen) return;
+    this.el.classList.remove("open");
+    this._toOrigin(swipe);
+    const s = this.stack; this.stack = [];
+    setTimeout(() => { if (!this.isOpen) { s.forEach((p) => p.el.remove()); } }, 700);
+    Ambient.kick();
+  },
+  sync() { if (this.isOpen && Panel.hass) this.stack.forEach((p) => p.sync(Panel.hass)); },
+};
+
+/* ---------- card base ---------- */
 class PanelBase extends HTMLElement {
   setConfig(c) { this._config = { ...c }; this.style.setProperty("--panel-delay", `${c.delay ?? 0}ms`); if (this._built) { this._built = false; this._root.innerHTML = ""; } this._try(); }
   getCardSize() { return 4; }
   connectedCallback() { if (!this._root) this._root = this.attachShadow({ mode: "open" }); this._try(); this._onConnect?.(); }
   disconnectedCallback() { this._onDisconnect?.(); }
-  set hass(hs) { this._hass = hs; this._try(); }
+  set hass(hs) { this._hass = hs; Panel.setHass(hs); this._try(); }
   _try() { if (!this._root || !this._config || !this._hass) return; if (!this._built) { this._build(); this._built = true; } this._update(); }
 }
 
-/* ---------- hero ---------- */
+/* rolling digits (numericText content transition) */
+function roll(el, str, animate) {
+  if (el.dataset.v === str) return;
+  const old = el.dataset.v || ""; el.dataset.v = str;
+  if (!animate || REDUCED || old.length !== str.length) { el.innerHTML = [...str].map((c) => `<span class="dg">${esc(c)}</span>`).join(""); return; }
+  [...str].forEach((c, i) => {
+    const s = el.children[i]; if (!s || s.textContent === c) return;
+    s.classList.add("out");
+    setTimeout(() => { s.classList.add("pre"); s.classList.remove("out"); s.textContent = c; void s.offsetWidth; s.classList.remove("pre"); }, 200);
+  });
+}
+
+/* ---------- hero: date, clock, weather now ---------- */
 class PanelHeroCard extends PanelBase {
   _onConnect() { clearInterval(this._tick); this._tick = setInterval(() => this._built && this._clock(), 1000); }
   _onDisconnect() { clearInterval(this._tick); this._ud?.(); this._ud = null; }
   _build() {
     this._root.innerHTML = `<style>${HOST}
-      .wrap { height:100%; display:flex; flex-direction:column; justify-content:space-between; padding: 6px 8px 4px; box-sizing:border-box; }
-      .greet { font-size: 20px; font-weight: 600; letter-spacing: -.2px; }
-      .time { font-size: 212px; font-weight: 200; font-variation-settings: "opsz" 32; letter-spacing: -11px; line-height: .86; margin: 10px 0 8px -10px;
-              text-shadow: 0 6px 30px rgba(0,0,0,.12); }
-      .time span { display:inline-block; transition: opacity .5s var(--ease-out-quint), translate .6s var(--spring); }
-      .time span.out { opacity: 0; translate: 0 -18px; }
-      .date { font-size: 26px; font-weight: 600; letter-spacing: -.4px; }
-      .wx { display:flex; align-items:center; gap: 14px; margin-top: 18px; }
-      .wx ha-icon { --mdc-icon-size: 46px; filter: drop-shadow(0 4px 14px rgba(0,0,0,.15)); }
-      .wt { font-size: 46px; font-weight: 300; letter-spacing: -2px; }
-      .wd { display:flex; flex-direction:column; font-size: 17px; font-weight: 600; line-height: 1.3; }
-      .wd .muted { font-weight: 500; }
+      .wrap { height:100%; display:flex; flex-direction:column; padding: 2px 4px 6px; box-sizing:border-box; }
+      .top { display:flex; align-items:center; justify-content:space-between; height: 48px; }
+      .date { font-size: 24px; font-weight: 600; letter-spacing: -.4px; }
+      .opt { width: 48px; height: 48px; border-radius: 24px; display:flex; align-items:center; justify-content:center; opacity: .5; }
+      .opt ha-icon { --mdc-icon-size: 26px; }
+      .time { font-size: 228px; font-weight: 200; letter-spacing: -11px; line-height: .9; margin: 10px 0 0 -8px; user-select:none; -webkit-user-select:none;
+              text-shadow: 0 4px 24px rgba(0,0,0,.10); display:flex; }
+      .time .dg { display:inline-block; transition: transform var(--dur-smooth) var(--spring-smooth), opacity .35s var(--ease-out); }
+      .time .dg.out { transform: translateY(-28%); opacity: 0; transition: transform .2s var(--ease-in), opacity .18s var(--ease-in); }
+      .time .dg.pre { transform: translateY(28%); opacity: 0; transition: none; }
+      .time .colon { transform: translateY(-6%); }
+      .wx { display:flex; align-items:center; gap: 16px; margin-top: auto; }
+      .wx ha-icon { --mdc-icon-size: 48px; }
+      .wt { font-size: 52px; font-weight: 300; letter-spacing: -2px; }
+      .wd { display:flex; flex-direction:column; font-size: 19px; font-weight: 600; line-height: 1.3; }
+      .wd .muted { font-weight: 500; font-size: 17px; }
     </style>
     <div class="wrap">
-      <div><div class="greet muted"></div><div class="time"><span class="hh"></span>:<span class="mm"></span></div><div class="date"></div></div>
+      <div class="top"><div class="date"></div><button class="opt press" aria-label="Settings"><ha-icon icon="mdi:dots-horizontal-circle-outline"></ha-icon></button></div>
+      <div class="time" role="timer"><span class="hh"></span><span class="colon">:</span><span class="mm"></span></div>
       <div class="wx"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
     </div>`;
+    const $ = (s) => this._root.querySelector(s);
+    const settings = (r) => Sheet.open({ type: "settings", appearance: this._config.appearance, more: this._config.more }, r);
+    $(".opt").addEventListener("click", () => { haptic(); settings($(".opt").getBoundingClientRect()); });
+    bindPress($(".time"), { onLong: settings, longMs: 600 });
     const w = this._config.weather;
     if (w) this._ud = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._update(); });
     this._clock(true);
@@ -140,17 +631,9 @@ class PanelHeroCard extends PanelBase {
   _clock(force) {
     const now = new Date(), $ = (s) => this._root.querySelector(s);
     const hh = this._config.hour24 ? String(now.getHours()).padStart(2, "0") : String(now.getHours() % 12 || 12);
-    const mm = String(now.getMinutes()).padStart(2, "0");
-    const set = (el, v) => {
-      if (el.textContent === v) return;
-      if (force || REDUCED || !el.textContent) { el.textContent = v; return; }
-      el.classList.add("out");
-      setTimeout(() => { el.textContent = v; el.classList.remove("out"); }, 260);
-    };
-    set($(".hh"), hh); set($(".mm"), mm);
-    const H = now.getHours();
-    $(".greet").textContent = H < 5 ? "Good night" : H < 12 ? "Good morning" : H < 17 ? "Good afternoon" : H < 22 ? "Good evening" : "Good night";
-    $(".date").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+    roll($(".hh"), hh, !force); roll($(".mm"), String(now.getMinutes()).padStart(2, "0"), !force);
+    const d = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+    if ($(".date").textContent !== d) $(".date").textContent = d;
   }
   _update() {
     if (!this._built) return;
@@ -160,9 +643,9 @@ class PanelHeroCard extends PanelBase {
     const [icon, col] = wxIcon(ws.state, night);
     $(".wx ha-icon").setAttribute("icon", icon); $(".wx ha-icon").style.color = col;
     $(".wt").textContent = `${r0(ws.attributes.temperature)}°`;
-    $(".cond").textContent = `${COND[ws.state] || ws.state} · ${this._config.location || ""}`;
+    $(".cond").textContent = `${COND[ws.state] || ws.state}${this._config.location ? ` · ${this._config.location}` : ""}`;
     const t = this._daily?.[0];
-    $(".hl").textContent = t ? `High ${r0(t.temperature)}°  Low ${r0(t.templow)}°` : "";
+    $(".hl").textContent = t ? `H:${r0(t.temperature)}°  L:${r0(t.templow)}°` : "";
   }
 }
 
@@ -171,27 +654,26 @@ class PanelForecastCard extends PanelBase {
   _onDisconnect() { this._u1?.(); this._u2?.(); this._u1 = this._u2 = null; }
   _build() {
     this._root.innerHTML = `<style>${HOST}${GLASS}
-      .glass { height:100%; box-sizing:border-box; padding: 18px 24px 14px; display:flex; flex-direction:column; }
-      .title { font-size: 13px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; display:flex; align-items:center; gap:6px; }
-      .title ha-icon { --mdc-icon-size: 15px; }
-      .hours { display:flex; justify-content:space-between; padding: 12px 0; border-bottom: 1px solid var(--glass-line, rgba(255,255,255,.16)); }
-      .hcol { display:flex; flex-direction:column; align-items:center; gap: 4px; min-width: 46px; }
-      .hl { font-size: 14px; font-weight: 600; }
-      .hcol ha-icon { --mdc-icon-size: 28px; margin: 2px 0; }
-      .pp { font-size: 11px; font-weight: 700; color: #7dd3fc; height: 12px; }
+      .glass { height:100%; box-sizing:border-box; padding: 18px 24px 16px; display:flex; flex-direction:column; }
+      .cap { display:flex; align-items:center; gap:6px; }
+      .cap ha-icon { --mdc-icon-size: 16px; }
+      .hours { display:flex; justify-content:space-between; padding: 10px 0 12px; border-bottom: 1px solid var(--glass-line, rgba(255,255,255,.16)); }
+      .hcol { display:flex; flex-direction:column; align-items:center; gap: 3px; min-width: 50px; }
+      .hl { font-size: 15px; font-weight: 600; }
+      .hcol:first-child .hl { color: var(--panel-fg, #fff); }
+      .hcol ha-icon { --mdc-icon-size: 28px; margin: 3px 0 0; }
+      .pp { font-size: 12px; font-weight: 700; color: #7dd3fc; height: 14px; }
       .ht { font-size: 20px; font-weight: 600; }
-      .days { flex:1; display:flex; flex-direction:column; justify-content:space-evenly; }
-      .d { display:grid; grid-template-columns: 70px 30px 40px 1fr 40px; align-items:center; gap: 10px; }
-      .dn { font-size: 17px; font-weight: 600; }
-      .d ha-icon { --mdc-icon-size: 24px; }
-      .dl, .dh { font-size: 17px; font-weight: 600; text-align:right; }
+      .days { flex:1; display:flex; flex-direction:column; justify-content:space-evenly; padding-top: 6px; }
+      .d { display:grid; grid-template-columns: 74px 30px 40px 1fr 40px; align-items:center; gap: 12px; }
+      .dn { font-size: 18px; font-weight: 600; }
+      .d ha-icon { --mdc-icon-size: 26px; }
+      .dl, .dh { font-size: 18px; font-weight: 600; text-align:right; }
       .dh { text-align:left; }
-      .bar { position:relative; height: 6px; border-radius: 3px; background: rgba(255,255,255,.18); overflow:hidden; }
-      .fill { position:absolute; top:0; bottom:0; border-radius: 3px; background: linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c);
-              transform-origin: left; animation: grow 1.1s var(--spring) both; animation-delay: calc(var(--panel-delay,0ms) + 250ms + var(--i) * 60ms); }
-      @keyframes grow { from { scale: 0 1; } to { scale: 1 1; } }
+      .bar { position:relative; height: 6px; border-radius: 3px; background: rgba(255,255,255,.16); overflow:hidden; }
+      .fill { position:absolute; top:0; bottom:0; border-radius: 3px; background: linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c); }
     </style>
-    <div class="glass"><div class="title muted"><ha-icon icon="mdi:clock-outline"></ha-icon>Forecast</div>
+    <div class="glass"><div class="cap muted"><ha-icon icon="mdi:clock-outline"></ha-icon>Forecast</div>
       <div class="hours"></div><div class="days"></div></div>`;
     const w = this._config.weather;
     this._u1 = subscribeForecast(this._hass, w, "hourly", (d) => { this._hourly = d; this._paint(); });
@@ -199,7 +681,7 @@ class PanelForecastCard extends PanelBase {
   }
   _update() {}
   _paint() {
-    if (!this._built && !this._root?.querySelector(".hours")) return;
+    if (!this._root?.querySelector(".hours")) return;
     const sun = this._hass.states["sun.sun"];
     const rise = sun && new Date(sun.attributes.next_rising), set = sun && new Date(sun.attributes.next_setting);
     const hf = (d) => d.getHours() + d.getMinutes() / 60;
@@ -225,215 +707,40 @@ class PanelForecastCard extends PanelBase {
         const l = d.templow ?? d.temperature, t = d.temperature;
         return `<div class="d"><div class="dn">${i === 0 ? "Today" : dt.toLocaleDateString("en-GB", { weekday: "short" })}</div>
           <ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="dl muted">${r0(l)}°</div>
-          <div class="bar"><div class="fill" style="--i:${i};left:${((l - lo) / span) * 100}%;width:${Math.max(6, ((t - l) / span) * 100)}%"></div></div>
+          <div class="bar"><div class="fill" style="left:${((l - lo) / span) * 100}%;width:${Math.max(6, ((t - l) / span) * 100)}%"></div></div>
           <div class="dh">${r0(t)}°</div></div>`;
       }).join("");
     }
   }
 }
 
-/* ---------- control sheet (singleton in document.body, outside any transformed ancestor) ---------- */
-const Sheet = {
-  el: null, root: null, entity: null, hass: null, dragging: false,
-  ensure() {
-    if (this.el) return;
-    this.el = document.createElement("panel-sheet-host");
-    document.body.appendChild(this.el);
-    this.root = this.el.attachShadow({ mode: "open" });
-    this.root.innerHTML = `<style>${GLASS}
-      :host { position:fixed; inset:0; z-index: 9; pointer-events:none; font-family: var(--panel-font, Inter, system-ui, sans-serif); color: #fff;
-              font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
-      .scrim { position:absolute; inset:0; background: rgba(0,0,0,.28); backdrop-filter: blur(22px) saturate(140%); -webkit-backdrop-filter: blur(22px) saturate(140%);
-               opacity:0; transition: opacity .35s var(--ease-out-quint); }
-      .panel { position:absolute; left:50%; top:50%; width: 560px; height: 520px; margin: -260px 0 0 -280px; box-sizing:border-box; padding: 26px 28px;
-               display:grid; grid-template-columns: 150px 1fr; grid-template-rows: auto 1fr; gap: 18px 34px;
-               --glass-bg: rgba(40,40,48,.42); opacity:0; scale:.5; transition: opacity .25s ease, scale .55s var(--spring), translate .55s var(--spring); }
-      :host(.open) { pointer-events:auto; }
-      :host(.open) .scrim { opacity:1; }
-      :host(.open) .panel { opacity:1; scale:1; }
-      .hdr { grid-column: 1 / -1; display:flex; align-items:center; gap: 14px; }
-      .hic { width: 52px; height: 52px; border-radius: 26px; display:flex; align-items:center; justify-content:center; background: rgba(255,255,255,.16); transition: background .3s; }
-      .hic ha-icon { --mdc-icon-size: 28px; }
-      .nm { font-size: 22px; font-weight: 700; letter-spacing: -.3px; }
-      .st { font-size: 15px; font-weight: 600; color: rgba(255,255,255,.7); }
-      .x { margin-left:auto; width: 44px; height: 44px; border-radius: 22px; background: rgba(255,255,255,.14); display:flex; align-items:center; justify-content:center; }
-      .x ha-icon { --mdc-icon-size: 22px; }
-      .slider { position:relative; width: 150px; height: 100%; min-height: 360px; border-radius: 40px; overflow:hidden; background: rgba(255,255,255,.14); touch-action:none;
-                box-shadow: inset 0 1px 0 rgba(255,255,255,.25); }
-      .fill { position:absolute; left:0; right:0; bottom:0; background: #fff; transition: height .45s var(--spring); }
-      .slider.drag .fill { transition: none; }
-      .pct { position:absolute; left:0; right:0; top: 20px; text-align:center; font-size: 30px; font-weight: 700; color: #fff; pointer-events:none; mix-blend-mode: difference; }
-      .bic { position:absolute; left:0; right:0; bottom: 22px; margin: 0 auto; width: 34px; height: 34px; --mdc-icon-size: 34px; color: #fff; pointer-events:none; mix-blend-mode: difference; }
-      .side { display:flex; flex-direction:column; gap: 22px; }
-      .lbl { font-size: 13px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; color: rgba(255,255,255,.62); margin-bottom: 10px; }
-      .row { display:flex; flex-wrap:wrap; gap: 12px; }
-      .sw { width: 52px; height: 52px; border-radius: 26px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25), 0 4px 14px rgba(0,0,0,.2);
-            transition: scale .45s var(--spring), box-shadow .2s; }
-      .sw:active { scale: .88; transition-duration: .1s; }
-      .sw.sel { box-shadow: inset 0 0 0 3px rgba(255,255,255,.95), 0 4px 14px rgba(0,0,0,.25); }
-      .pw { margin-top:auto; height: 56px; border-radius: 28px; display:flex; align-items:center; justify-content:center; gap: 10px; font-size: 17px; font-weight: 700;
-            background: rgba(255,255,255,.16); transition: background .3s, color .3s, scale .45s var(--spring); }
-      .pw:active { scale: .95; transition-duration: .1s; }
-      .pw.on { background: #fff; color: #1d1d1f; }
-      button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-      @media (prefers-reduced-motion: reduce) { .panel, .scrim, .fill { transition: none !important; } }
-    </style>
-    <div class="scrim"></div>
-    <div class="panel glass">
-      <div class="hdr"><div class="hic"><ha-icon></ha-icon></div><div><div class="nm"></div><div class="st"></div></div>
-        <button class="x" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
-      <div class="slider"><div class="fill"></div><div class="pct"></div><ha-icon class="bic"></ha-icon></div>
-      <div class="side">
-        <div class="tempwrap"><div class="lbl">White</div><div class="row temps"></div></div>
-        <div class="colwrap"><div class="lbl">Colour</div><div class="row cols"></div></div>
-        <button class="pw"><ha-icon icon="mdi:power"></ha-icon><span></span></button>
-      </div>
-    </div>`;
-    const $ = (s) => this.root.querySelector(s);
-    $(".scrim").addEventListener("click", () => this.close());
-    $(".x").addEventListener("click", () => this.close());
-    addEventListener("keydown", (e) => e.key === "Escape" && this.close());
-    $(".pw").addEventListener("click", () => { haptic(); this.call("toggle"); });
-    const sl = $(".slider");
-    let last = 0;
-    const at = (e) => { const r = sl.getBoundingClientRect(); return Math.max(0, Math.min(100, Math.round(((r.bottom - e.clientY) / r.height) * 100))); };
-    sl.addEventListener("pointerdown", (e) => { this.dragging = true; sl.setPointerCapture(e.pointerId); sl.classList.add("drag"); this.showPct(at(e)); });
-    sl.addEventListener("pointermove", (e) => {
-      if (!this.dragging) return; const p = at(e); this.showPct(p);
-      if (Date.now() - last > 280) { last = Date.now(); this.setBri(p); }
-    });
-    const end = (e) => { if (!this.dragging) return; this.dragging = false; sl.classList.remove("drag"); const p = at(e); this.showPct(p); this.setBri(p); };
-    sl.addEventListener("pointerup", end); sl.addEventListener("pointercancel", end);
-  },
-  call(svc, data = {}) { this.hass.callService("light", svc === "toggle" ? "toggle" : "turn_on", { entity_id: this.entity, ...data }); },
-  setBri(p) { if (p <= 0) this.hass.callService("light", "turn_off", { entity_id: this.entity }); else this.call("on", { brightness_pct: Math.max(1, p) }); },
-  showPct(p) { const $ = (s) => this.root.querySelector(s); $(".fill").style.height = `${p}%`; $(".pct").textContent = p ? `${p}%` : "Off"; },
-  open(entity, hass, name, icon, fromRect) {
-    this.ensure(); this.entity = entity; this.hass = hass; this.name = name; this.icon = icon;
-    const st = hass.states[entity], a = st.attributes, $ = (s) => this.root.querySelector(s);
-    const kmin = a.min_color_temp_kelvin, kmax = a.max_color_temp_kelvin;
-    $(".tempwrap").style.display = kmin ? "" : "none";
-    if (kmin) {
-      const ks = [0, .25, .5, .75, 1].map((f) => Math.round((kmin + (kmax - kmin) * f) / 100) * 100);
-      $(".temps").innerHTML = ks.map((k) => `<button class="sw" data-k="${k}" style="background:${kelvinRgb(k)}" aria-label="${k}K"></button>`).join("");
-      $(".temps").querySelectorAll("[data-k]").forEach((b) => b.addEventListener("click", () => { haptic(); this.call("on", { color_temp_kelvin: +b.dataset.k }); }));
-    }
-    const colour = (a.supported_color_modes || []).some((m) => ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(m));
-    $(".colwrap").style.display = colour ? "" : "none";
-    if (colour) {
-      const C = [[255, 69, 58], [255, 159, 10], [255, 214, 10], [48, 209, 88], [100, 210, 255], [10, 132, 255], [94, 92, 230], [255, 55, 95]];
-      $(".cols").innerHTML = C.map((c) => `<button class="sw" data-c="${c}" style="background:rgb(${c})"></button>`).join("");
-      $(".cols").querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => { haptic(); this.call("on", { rgb_color: b.dataset.c.split(",").map(Number) }); }));
-    }
-    // zoom out of the tile: start at the tile's centre, spring to screen centre
-    const p = $(".panel");
-    p.style.transition = "none";
-    p.style.translate = fromRect && !REDUCED ? `${fromRect.left + fromRect.width / 2 - innerWidth / 2}px ${fromRect.top + fromRect.height / 2 - innerHeight / 2}px` : "0 0";
-    p.getBoundingClientRect();
-    p.style.transition = "";
-    this.sync();
-    requestAnimationFrame(() => { this.el.classList.add("open"); p.style.translate = "0 0"; });
-  },
-  sync() {
-    if (!this.entity || !this.hass || !this.root) return;
-    const st = this.hass.states[this.entity]; if (!st) return;
-    const a = st.attributes, on = st.state === "on", $ = (s) => this.root.querySelector(s);
-    const bri = on ? Math.round(((a.brightness ?? 255) / 255) * 100) : 0;
-    $(".nm").textContent = this.name || a.friendly_name;
-    $(".st").textContent = on ? `On · ${bri}%` : "Off";
-    $(".hic ha-icon").setAttribute("icon", this.icon || "mdi:lightbulb"); $(".bic").setAttribute("icon", this.icon || "mdi:lightbulb");
-    $(".hic").style.background = on ? lightColor(st) : "rgba(255,255,255,.16)";
-    $(".hic").style.color = on ? "#1d1d1f" : "#fff";
-    $(".pw").classList.toggle("on", on); $(".pw span").textContent = on ? "On" : "Off";
-    if (!this.dragging) this.showPct(bri);
-    const k = a.color_temp_kelvin, rgb = a.rgb_color?.join(",");
-    this.root.querySelectorAll("[data-k]").forEach((b) => b.classList.toggle("sel", on && a.color_mode === "color_temp" && Math.abs(+b.dataset.k - k) < 260));
-    this.root.querySelectorAll("[data-c]").forEach((b) => b.classList.toggle("sel", on && a.color_mode !== "color_temp" && b.dataset.c === rgb));
-  },
-  close() { this.el?.classList.remove("open"); this.entity = null; },
-};
-
-/* ---------- accessory tiles ---------- */
-class PanelTilesCard extends PanelBase {
+/* ---------- lights section: "Lights ›" header opens the Lights sheet; lamp tiles ---------- */
+class PanelLightsCard extends PanelBase {
   _build() {
-    const T = this._config.tiles || [], cols = this._config.columns || 4;
-    this._root.innerHTML = `<style>${HOST}${GLASS}
-      .grid { height:100%; display:grid; grid-template-columns: repeat(${cols}, 1fr); grid-auto-rows: 1fr; gap: 14px; }
-      .tile { box-sizing:border-box; padding: 14px 15px; display:flex; flex-direction:column; justify-content:space-between; text-align:left; user-select:none;
-              --glass-border: rgba(255,255,255,.2); transition: scale .5s var(--spring), background-color .4s var(--ease-out-quint), color .4s var(--ease-out-quint);
-              animation: tin .8s var(--spring) both; animation-delay: calc(var(--panel-delay,0ms) + var(--i) * 45ms); }
-      @keyframes tin { from { opacity:0; scale:.86; translate: 0 14px; } to { opacity:1; scale:1; translate: 0 0; } }
-      .tile.down { scale: .94; transition-duration: .14s; }
-      .tile.on { background: rgba(255,255,255,.9); color: #1d1d1f; --glass-hi: rgba(255,255,255,1); }
-      .tile.on .st { color: rgba(29,29,31,.62); }
-      .ic { width: 46px; height: 46px; border-radius: 23px; display:flex; align-items:center; justify-content:center; background: rgba(255,255,255,.16);
-            transition: background .4s, color .4s, box-shadow .4s; }
-      .ic ha-icon { --mdc-icon-size: 26px; }
-      .tile.on .ic { color: #1d1d1f; box-shadow: 0 0 22px var(--glow, transparent); }
-      .nm { font-size: 16px; font-weight: 700; letter-spacing: -.2px; line-height: 1.2; }
-      .st { font-size: 14px; font-weight: 600; color: rgba(255,255,255,.7); margin-top: 2px; transition: color .4s; }
-      .st b { display:inline-block; font-weight: 600; }
-      .st b.bump { animation: bump .45s var(--spring); }
-      @keyframes bump { from { opacity:.2; translate: 0 6px; } to { opacity:1; translate: 0 0; } }
-      .chev { position:absolute; top: 14px; right: 14px; opacity:.5; --mdc-icon-size: 18px; }
-      @media (prefers-reduced-motion: reduce) { .tile { animation:none; } }
-    </style><div class="grid">${T.map((t, i) => `
-      <div class="tile glass" data-i="${i}" style="--i:${i}" role="button" tabindex="0">
-        <div class="ic"><ha-icon icon="${esc(t.icon || "mdi:help")}"></ha-icon></div>
-        ${t.entity?.startsWith("light.") ? '<ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>' : ""}
-        <div><div class="nm">${esc(t.name || "")}</div><div class="st"><b></b></div></div>
-      </div>`).join("")}</div>`;
-    this._root.querySelectorAll(".tile").forEach((el) => this._bind(el, T[+el.dataset.i]));
-  }
-  _bind(el, t) {
-    let timer = null, long = false, sx = 0, sy = 0;
-    const isLight = t.entity?.startsWith("light.");
-    el.addEventListener("pointerdown", (e) => {
-      long = false; sx = e.clientX; sy = e.clientY; el.classList.add("down");
-      if (isLight) timer = setTimeout(() => { long = true; el.classList.remove("down"); haptic(); Sheet.open(t.entity, this._hass, t.name, t.icon, el.getBoundingClientRect()); }, 420);
-    });
-    const cancel = () => { clearTimeout(timer); el.classList.remove("down"); };
-    el.addEventListener("pointermove", (e) => { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) cancel(); });
-    el.addEventListener("pointercancel", cancel); el.addEventListener("pointerleave", cancel);
-    el.addEventListener("pointerup", () => { const wasDown = el.classList.contains("down"); cancel(); if (!long && wasDown) this._tap(el, t); });
-    el.addEventListener("contextmenu", (e) => e.preventDefault());
-  }
-  _tap(el, t) {
-    haptic();
-    if (t.navigation_path) { history.pushState(null, "", t.navigation_path); dispatchEvent(new CustomEvent("location-changed")); return; }
-    if (!t.entity) return;
-    const d = t.entity.split(".")[0];
-    if (d === "light" || d === "switch" || d === "fan") {
-      el.classList.toggle("on"); // optimistic; reconciled on next state update
-      this._hass.callService("homeassistant", "toggle", { entity_id: t.entity });
-    } else if (d === "script" || d === "scene") {
-      el.classList.add("on"); setTimeout(() => el.classList.remove("on"), 900);
-      this._hass.callService(d, "turn_on", { entity_id: t.entity });
-    }
+    const L = this._config.lights || [];
+    this._root.innerHTML = `<style>${HOST}${GLASS}${TILE_CSS}
+      .wrap { height:100%; display:flex; flex-direction:column; gap: 10px; }
+      .hd { display:flex; align-items:center; gap: 4px; height: 44px; padding: 0 6px; align-self:flex-start; border-radius: 22px; }
+      .hd .t { font-size: 22px; font-weight: 700; letter-spacing: -.4px; }
+      .hd ha-icon { --mdc-icon-size: 26px; opacity: .6; margin-top: 1px; }
+      .hd .s { font-size: 17px; font-weight: 500; margin-left: 8px; }
+      .grid { flex:1; display:grid; grid-template-columns: repeat(${Math.min(L.length, this._config.columns || 2)}, 1fr); gap: 14px; }
+      .lamp { height: 100%; }
+    </style>
+    <div class="wrap"><button class="hd press" aria-label="Lights and scenes"><span class="t">Lights</span><ha-icon icon="mdi:chevron-right"></ha-icon><span class="s muted"></span></button>
+      <div class="grid"></div></div>`;
+    const $ = (s) => this._root.querySelector(s);
+    const openAll = (r) => Sheet.open({ type: "lights", lights: L, scenes: this._config.scenes || [] }, r);
+    $(".hd").addEventListener("click", () => { haptic(); openAll($(".hd").getBoundingClientRect()); });
+    this._tiles = L.map((l) => lampTile(l, { onOpen: (r) => Sheet.open({ type: "light", ...l }, r) }));
+    this._tiles.forEach((t) => $(".grid").appendChild(t));
   }
   _update() {
     if (!this._built) return;
-    const T = this._config.tiles || [];
-    this._root.querySelectorAll(".tile").forEach((el) => {
-      const t = T[+el.dataset.i], st = t.entity && this._hass.states[t.entity];
-      const b = el.querySelector(".st b");
-      let txt = t.subtitle || "";
-      if (st && t.entity.startsWith("light.")) {
-        const on = st.state === "on";
-        el.classList.toggle("on", on);
-        el.style.setProperty("--glow", on ? lightColor(st) : "transparent");
-        el.querySelector(".ic").style.background = on ? lightColor(st) : "";
-        txt = on ? `${Math.round(((st.attributes.brightness ?? 255) / 255) * 100)}%` : st.state === "unavailable" ? "No response" : "Off";
-      } else if (t.entity === "sun.sun" && st) {
-        const up = st.state === "above_horizon", at = new Date(st.attributes[up ? "next_setting" : "next_rising"]);
-        el.querySelector(".nm").textContent = up ? "Sunset" : "Sunrise";
-        el.querySelector(".ic ha-icon").setAttribute("icon", up ? "mdi:weather-sunset-down" : "mdi:weather-sunset-up");
-        txt = at.toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit", hour12: true }).toUpperCase();
-      }
-      if (b.textContent !== txt) { b.textContent = txt; if (this._seen) { b.classList.remove("bump"); void b.offsetWidth; b.classList.add("bump"); } }
-    });
-    this._seen = true;
-    if (Sheet.entity) { Sheet.hass = this._hass; Sheet.sync(); }
+    this._tiles.forEach((t) => t.update(this._hass));
+    const n = (this._config.lights || []).filter((l) => this._hass.states[l.entity]?.state === "on").length;
+    const s = n ? `${n} On` : "All Off", el = this._root.querySelector(".hd .s");
+    if (el.textContent !== s) el.textContent = s;
   }
 }
 
@@ -444,78 +751,70 @@ class PanelMediaCard extends PanelBase {
   _svc(s, d = {}) { haptic(); this._hass.callService("media_player", s, { entity_id: this._config.entity, ...d }); }
   _build() {
     this._root.innerHTML = `<style>${HOST}${GLASS}
-      .glass { height:100%; box-sizing:border-box; padding: 20px 22px 16px; display:flex; flex-direction:column; }
-      .bg { position:absolute; inset:-60px; z-index:-2; background-size:cover; background-position:center; filter: blur(50px) saturate(170%);
-            opacity:0; transition: opacity 1.2s var(--ease-out-quint); }
-      .bg.show { opacity:.55; }
-      .top { display:flex; gap: 20px; }
-      .art { width: 188px; height: 188px; flex-shrink:0; border-radius: 18px; position:relative; overflow:hidden; background: rgba(255,255,255,.14);
-             box-shadow: 0 18px 40px rgba(0,0,0,.3); transition: scale .7s var(--spring); }
-      .art.paused { scale: .9; }
-      .art div { position:absolute; inset:0; background-size:cover; background-position:center; opacity:0; transition: opacity .8s var(--ease-out-quint); }
+      .glass { height:100%; box-sizing:border-box; padding: 22px 24px 20px; display:flex; flex-direction:column; }
+      .bg { position:absolute; inset:-60px; z-index:-2; background-size:cover; background-position:center; filter: blur(60px) saturate(160%);
+            opacity:0; transition: opacity 1.2s var(--ease-out); }
+      .bg.show { opacity:.5; }
+      .cap { display:flex; align-items:center; gap:7px; min-width:0; }
+      .cap ha-icon { --mdc-icon-size: 17px; color: #1ed760; flex-shrink:0; }
+      .cap .on { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform:none; letter-spacing:0; font-weight: 500; font-size: 14px; }
+      .top { display:flex; gap: 22px; margin-top: 16px; align-items:flex-end; }
+      .art { width: 236px; height: 236px; flex-shrink:0; border-radius: 16px; position:relative; overflow:hidden; background: rgba(255,255,255,.12);
+             box-shadow: 0 16px 40px rgba(0,0,0,.28); transition: transform var(--dur-smooth) var(--spring-smooth); }
+      .art.paused { transform: scale(.92); }
+      .art div { position:absolute; inset:0; background-size:cover; background-position:center; opacity:0; transition: opacity .8s var(--ease-out); }
       .art div.on { opacity:1; }
-      .art ha-icon { position:absolute; inset:0; margin:auto; width:64px; height:64px; --mdc-icon-size: 64px; opacity:.45; }
-      .meta { flex:1; min-width:0; display:flex; flex-direction:column; }
-      .head { font-size: 13px; font-weight: 700; letter-spacing:.7px; text-transform:uppercase; display:flex; align-items:center; gap:6px; }
-      .head ha-icon { --mdc-icon-size: 16px; color: #1ed760; }
-      .t { font-size: 24px; font-weight: 700; letter-spacing:-.4px; line-height:1.15; margin-top: 14px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-      .ar { font-size: 17px; font-weight: 600; margin-top: 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .swap { animation: swap .7s var(--spring); }
-      @keyframes swap { from { opacity:0; translate: 0 10px; } to { opacity:1; translate:0 0; } }
-      .prog { margin-top:auto; }
+      .art ha-icon { position:absolute; inset:0; margin:auto; width:72px; height:72px; --mdc-icon-size: 72px; opacity:.4; }
+      .meta { flex:1; min-width:0; padding-bottom: 6px; }
+      .t { font-size: 26px; font-weight: 700; letter-spacing:-.5px; line-height:1.15; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+      .ar { font-size: 19px; font-weight: 500; margin-top: 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .swap { animation: swap var(--dur-smooth) var(--spring-smooth); }
+      @keyframes swap { from { opacity:0; transform: translateY(8px); } to { opacity:1; transform:none; } }
+      .prog { margin-top: 22px; }
       .track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.2); overflow:hidden; }
-      .pf { height:100%; width:0; background:#fff; border-radius:3px; transition: width 1s linear; }
-      .times { display:flex; justify-content:space-between; font-size: 12px; font-weight: 700; margin-top: 6px; }
-      .ctl { display:flex; align-items:center; justify-content:space-between; margin: 14px 6px 8px; }
-      .ib { width: 54px; height: 54px; border-radius: 27px; display:flex; align-items:center; justify-content:center; }
-      .ib:active { background: rgba(255,255,255,.14); }
-      .ib ha-icon { --mdc-icon-size: 36px; }
-      .ib.sm ha-icon { --mdc-icon-size: 24px; opacity:.7; }
-      .ib.sm.on ha-icon { opacity:1; color:#1ed760; }
-      .play { width: 70px; height: 70px; border-radius: 35px; background:#fff; color:#1d1d1f; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
-      .play ha-icon { --mdc-icon-size: 40px; }
-      .vol { display:flex; align-items:center; gap: 12px; }
-      .vol ha-icon { --mdc-icon-size: 20px; opacity:.75; }
-      input[type=range] { -webkit-appearance:none; appearance:none; flex:1; height: 32px; background:transparent; margin:0; }
-      input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, #fff var(--v), rgba(255,255,255,.2) var(--v)); }
-      input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width: 26px; height: 26px; border-radius: 13px; background:#fff; margin-top:-9px; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
-      .devs { display:flex; gap: 8px; overflow-x:auto; scrollbar-width:none; margin-top: 12px; }
-      .devs::-webkit-scrollbar { display:none; }
-      .chip { display:flex; align-items:center; gap: 7px; padding: 0 16px; height: 42px; border-radius: 21px; white-space:nowrap; font-size: 14px; font-weight: 700;
-              background: rgba(255,255,255,.14); transition: background .35s, color .35s, scale .45s var(--spring); }
-      .chip:active { scale:.94; transition-duration:.1s; }
-      .chip ha-icon { --mdc-icon-size: 18px; }
-      .chip.on { background:#fff; color:#1d1d1f; }
+      .pf { height:100%; width:100%; background: rgba(255,255,255,.92); border-radius:3px; transform-origin: 0 50%; transform: scaleX(0); transition: transform 1s linear; }
+      .times { display:flex; justify-content:space-between; font-size: 13px; font-weight: 600; margin-top: 7px; }
+      .ctl { flex:1; display:flex; align-items:center; justify-content:center; gap: 44px; }
+      .ib { width: 64px; height: 64px; border-radius: 32px; display:flex; align-items:center; justify-content:center; }
+      .ib ha-icon { --mdc-icon-size: 40px; }
+      .ib.play ha-icon { --mdc-icon-size: 52px; }
+      .ib:active { background: rgba(255,255,255,.12); }
+      .ib.off { opacity:.35; pointer-events:none; }
+      .vol { display:flex; align-items:center; gap: 14px; }
+      .vol > ha-icon { --mdc-icon-size: 22px; opacity:.7; flex-shrink:0; }
+      .vs { flex:1; height: 44px; display:flex; align-items:center; touch-action:none; cursor:pointer; }
+      .vt { width:100%; height: 8px; border-radius: 4px; background: rgba(255,255,255,.2); overflow:hidden; transition: transform var(--dur-snappy) var(--spring-snappy); }
+      .vs.drag .vt { transform: scaleY(1.75); }
+      .vf { height:100%; width:100%; background: rgba(255,255,255,.92); transform-origin: 0 50%; transform: scaleX(0); transition: transform var(--dur-smooth) var(--spring-smooth); }
+      .vs.drag .vf { transition: none; }
+      .route { width: 52px; height: 52px; border-radius: 26px; display:flex; align-items:center; justify-content:center; background: rgba(255,255,255,.14); flex-shrink:0; }
+      .route ha-icon { --mdc-icon-size: 26px; }
+      .route.on { background: rgba(255,255,255,.92); color:#1d1d1f; }
     </style>
     <div class="glass"><div class="bg"></div>
+      <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="on"></span></div>
       <div class="top">
         <div class="art paused"><ha-icon icon="mdi:music-note"></ha-icon><div class="a1"></div><div class="a2"></div></div>
-        <div class="meta"><div class="head muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span></div>
-          <div class="t"></div><div class="ar muted"></div>
-          <div class="prog"><div class="track"><div class="pf"></div></div><div class="times muted"><span class="cur"></span><span class="dur"></span></div></div></div>
+        <div class="meta"><div class="t"></div><div class="ar muted"></div></div>
       </div>
+      <div class="prog"><div class="track"><div class="pf"></div></div><div class="times muted"><span class="cur"></span><span class="dur"></span></div></div>
       <div class="ctl">
-        <button class="ib sm press" data-a="shuffle"><ha-icon icon="mdi:shuffle-variant"></ha-icon></button>
-        <button class="ib press" data-a="prev"><ha-icon icon="mdi:skip-previous"></ha-icon></button>
-        <button class="ib play press" data-a="play"><ha-icon icon="mdi:play"></ha-icon></button>
-        <button class="ib press" data-a="next"><ha-icon icon="mdi:skip-next"></ha-icon></button>
-        <button class="ib sm press" data-a="repeat"><ha-icon icon="mdi:repeat"></ha-icon></button>
+        <button class="ib press" data-a="prev" aria-label="Previous"><ha-icon icon="mdi:skip-backward"></ha-icon></button>
+        <button class="ib play press" data-a="play" aria-label="Play or pause"><ha-icon icon="mdi:play"></ha-icon></button>
+        <button class="ib press" data-a="next" aria-label="Next"><ha-icon icon="mdi:skip-forward"></ha-icon></button>
       </div>
-      <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><input type="range" min="0" max="100" step="1"><ha-icon icon="mdi:volume-high"></ha-icon></div>
-      <div class="devs"></div>
+      <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="vs" role="slider" aria-label="Volume"><div class="vt"><div class="vf"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
+        <button class="route press" aria-label="Play on"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button></div>
     </div>`;
     const $ = (s) => this._root.querySelector(s);
-    this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () => {
-      const a = this._st?.attributes || {};
-      ({ play: () => this._svc("media_play_pause"), prev: () => this._svc("media_previous_track"), next: () => this._svc("media_next_track"),
-         shuffle: () => this._svc("shuffle_set", { shuffle: !a.shuffle }),
-         repeat: () => this._svc("repeat_set", { repeat: a.repeat === "off" ? "all" : a.repeat === "all" ? "one" : "off" }) })[b.dataset.a]();
-    }));
-    const r = $("input[type=range]");
-    r.addEventListener("pointerdown", () => (this._vdrag = true));
-    r.addEventListener("input", () => r.style.setProperty("--v", `${r.value}%`));
-    r.addEventListener("change", () => { this._vdrag = false; this._svc("volume_set", { volume_level: r.value / 100 }); });
-    $(".devs").addEventListener("click", (e) => { const c = e.target.closest("[data-src]"); if (c) this._svc("select_source", { source: c.dataset.src }); });
+    this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () =>
+      ({ play: () => this._svc("media_play_pause"), prev: () => this._svc("media_previous_track"), next: () => this._svc("media_next_track") })[b.dataset.a]()));
+    $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
+    this._vol = 0;
+    const showVol = (v) => { this._vol = v; $(".vf").style.transform = `scaleX(${v / 100})`; };
+    this._showVol = showVol;
+    bindSlider($(".vs"), { axis: "x", get: () => this._vol, onInput: (v) => { this._vdrag = true; showVol(v); },
+      onCommit: (v, final) => { if (final) { this._vdrag = false; this._vlock = Date.now() + 2500; } this._hass.callService("media_player", "volume_set", { entity_id: this._config.entity, volume_level: v / 100 }); }, throttle: 400 });
   }
   _pos(a) {
     if (a.media_position == null) return null;
@@ -527,37 +826,37 @@ class PanelMediaCard extends PanelBase {
   _progress() {
     if (!this._built || !this._st) return;
     const a = this._st.attributes, p = this._pos(a), d = a.media_duration, $ = (s) => this._root.querySelector(s);
-    $(".pf").style.width = d && p != null ? `${(100 * p) / d}%` : "0";
-    $(".cur").textContent = this._fmt(p); $(".dur").textContent = this._fmt(d);
+    $(".pf").style.transform = `scaleX(${d && p != null ? clamp(p / d, 0, 1) : 0})`;
+    const c = this._fmt(p), du = d ? `-${this._fmt(d - (p || 0))}` : "–:––";
+    if ($(".cur").textContent !== c) $(".cur").textContent = c;
+    if ($(".dur").textContent !== du) $(".dur").textContent = du;
   }
   _update() {
     if (!this._built) return;
     const st = (this._st = this._hass.states[this._config.entity]), a = st?.attributes || {}, $ = (s) => this._root.querySelector(s);
     const playing = st?.state === "playing", active = st && !["off", "idle", "unavailable", "standby"].includes(st.state);
-    $(".hl").textContent = playing ? "Now Playing" : active ? "Paused" : "Spotify";
+    const hl = playing ? "Now Playing" : active ? "Paused" : "Spotify";
+    if ($(".hl").textContent !== hl) $(".hl").textContent = hl;
+    $(".on").textContent = active && a.source ? `· ${a.source}` : "";
     $(".play ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
     $(".art").classList.toggle("paused", !playing);
+    for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
+    $(".route").classList.toggle("on", active && !!a.source);
     const art = active ? a.entity_picture : null;
     if (art !== this._art) {
       this._art = art;
       const nxt = this._flip ? $(".a1") : $(".a2"), prv = this._flip ? $(".a2") : $(".a1");
       this._flip = !this._flip;
-      if (art) { const img = new Image(); img.onload = () => { nxt.style.backgroundImage = `url('${art}')`; nxt.classList.add("on"); prv.classList.remove("on"); $(".bg").style.backgroundImage = `url('${art}')`; $(".bg").classList.add("show"); }; img.src = art; }
+      if (art) { const img = new Image(); img.onload = () => { if (this._art !== art) return; nxt.style.backgroundImage = `url('${art}')`; nxt.classList.add("on"); prv.classList.remove("on"); $(".bg").style.backgroundImage = `url('${art}')`; $(".bg").classList.add("show"); }; img.src = art; }
       else { nxt.classList.remove("on"); prv.classList.remove("on"); $(".bg").classList.remove("show"); }
     }
-    const title = active ? a.media_title : "Not playing", artist = active ? a.media_artist : "Choose a device below, then press play";
-    if ($(".t").textContent !== (title || "")) { $(".t").textContent = title || ""; $(".ar").textContent = artist || ""; if (this._seen) for (const el of [$(".t"), $(".ar")]) { el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); } }
-    $("[data-a=shuffle]").classList.toggle("on", !!a.shuffle);
-    $("[data-a=repeat]").classList.toggle("on", !!a.repeat && a.repeat !== "off");
-    $("[data-a=repeat] ha-icon").setAttribute("icon", a.repeat === "one" ? "mdi:repeat-once" : "mdi:repeat");
-    if (!this._vdrag) { const v = Math.round((a.volume_level ?? 0) * 100), r = $("input[type=range]"); r.value = v; r.style.setProperty("--v", `${v}%`); }
-    const srcs = a.source_list || [], sig = JSON.stringify([srcs, a.source]);
-    if (sig !== this._srcSig) {
-      this._srcSig = sig;
-      const ic = (n) => /macbook|mac|laptop|pc|computer/i.test(n) ? "mdi:laptop" : /tab|ipad|panel|sm-x/i.test(n) ? "mdi:tablet" : /phone|iphone|pixel/i.test(n) ? "mdi:cellphone" : /tv|cast/i.test(n) ? "mdi:television" : "mdi:speaker";
-      $(".devs").innerHTML = srcs.length ? srcs.map((s) => `<button class="chip ${s === a.source ? "on" : ""}" data-src="${esc(s)}"><ha-icon icon="${ic(s)}"></ha-icon>${esc(s)}</button>`).join("")
-        : '<span class="muted" style="font-size:14px;font-weight:600">No Spotify devices online</span>';
+    const title = active ? a.media_title || "" : "Not Playing", artist = active ? a.media_artist || "" : "Choose a speaker to start";
+    if ($(".t").textContent !== title) {
+      $(".t").textContent = title; $(".ar").textContent = artist;
+      if (this._seen && !REDUCED) for (const el of [$(".t"), $(".ar")]) { el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
     }
+    if (!this._vdrag && !(this._vlock > Date.now())) this._showVol(Math.round((a.volume_level ?? 0) * 100));
+    $(".prog").style.visibility = active ? "" : "hidden";
     this._seen = true;
     this._progress();
   }
@@ -572,18 +871,20 @@ const Ambient = {
   },
   attach(cfg, hass) {
     this.cfg = cfg; this.hass = hass; this.users++;
+    Veil.ensure();
     if (!this.el) {
       this.el = document.createElement("panel-ambient-host");
       document.body.appendChild(this.el);
       this.root = this.el.attachShadow({ mode: "open" });
       this.root.innerHTML = `<style>
-        :host { position:fixed; inset:0; z-index: 10; pointer-events:none; opacity:0; transition: opacity 1.4s var(--ease-out-quint);
+        :host { position:fixed; inset:0; z-index: 10; pointer-events:none; opacity:0; visibility:hidden; transition: opacity 1.4s var(--ease-out), visibility 0s 1.4s;
                 font-family: var(--panel-font, Inter, system-ui, sans-serif); color:#fff; -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1; }
-        :host(.on) { opacity:1; pointer-events:auto; }
-        :host(.leaving) { opacity:0; transition: opacity .45s var(--ease-out-quint); }
+        :host(.on) { opacity:1; visibility:visible; pointer-events:auto; transition: opacity 1.4s var(--ease-out); }
+        :host(.leaving) { opacity:0; transition: opacity .45s var(--ease-out); }
         .flow { position:absolute; inset:0; background:#05060a; overflow:hidden; }
         .b { position:absolute; width: 90vmax; height: 90vmax; border-radius: 50%; opacity:.85; mix-blend-mode: screen; will-change: transform;
-             background: radial-gradient(circle at 50% 50%, var(--c) 0%, transparent 62%); }
+             background: radial-gradient(circle at 50% 50%, var(--c) 0%, transparent 62%); animation-play-state: paused; }
+        :host(.on) .b { animation-play-state: running; }
         .b1 { left:-25vmax; top:-30vmax; animation: m1 46s ease-in-out infinite alternate; }
         .b2 { right:-30vmax; top:-20vmax; animation: m2 58s ease-in-out infinite alternate; }
         .b3 { left:-10vmax; bottom:-45vmax; animation: m3 52s ease-in-out infinite alternate; }
@@ -593,12 +894,12 @@ const Ambient = {
         @keyframes m3 { to { transform: translate(24vmax, -26vmax) scale(1.15); } }
         @keyframes m4 { to { transform: translate(-26vmax, -18vmax) scale(1.3); } }
         .vign { position:absolute; inset:0; background: radial-gradient(transparent 55%, rgba(0,0,0,.35)); }
-        .face { position:absolute; left: 7vw; bottom: 9vh; transition: transform 1.6s var(--spring), opacity 1.2s; animation: fdrift 300s ease-in-out infinite alternate; }
-        :host(:not(.on)) .face { transform: scale(1.06); }
-        :host(.leaving) .face { transform: scale(1.12); }
+        .face { position:absolute; left: 7vw; bottom: 9vh; transform: scale(1.05); transition: transform 1.6s var(--spring-smooth), opacity 1.2s; animation: fdrift 300s ease-in-out infinite alternate; }
+        :host(.on) .face { transform: none; }
+        :host(.leaving) .face { transform: scale(1.08); }
         @keyframes fdrift { 0%{translate:0 0} 50%{translate:2vw -3vh} 100%{translate:-1vw -1vh} }
-        .time { font-size: 300px; font-weight: 150; font-variation-settings: "opsz" 32; letter-spacing: -16px; line-height: .82; margin-left: -12px; }
-        .date { font-size: 30px; font-weight: 600; letter-spacing: -.4px; margin-top: 14px; opacity:.92; }
+        .time { font-size: 290px; font-weight: 200; letter-spacing: -14px; line-height: .84; margin-left: -12px; }
+        .date { font-size: 30px; font-weight: 600; letter-spacing: -.4px; margin-top: 16px; opacity:.92; }
         .wx { display:flex; align-items:center; gap: 12px; font-size: 26px; font-weight: 500; margin-top: 10px; opacity:.85; }
         .wx ha-icon { --mdc-icon-size: 34px; }
         .np { position:absolute; right: 6vw; bottom: 10vh; display:flex; align-items:center; gap: 16px; max-width: 34vw; opacity:.92; transition: opacity .8s; }
@@ -608,6 +909,7 @@ const Ambient = {
         :host(.dim) .face, :host(.dim) .np { opacity:.42; }
         :host(.dim) .b { opacity:.45; }
         @media (prefers-reduced-motion: reduce) { .b, .face { animation:none; } }
+        @media (max-width: 900px) { .time { font-size: 200px; letter-spacing: -10px; } }
       </style>
       <div class="flow"><div class="b b1"></div><div class="b b2"></div><div class="b b3"></div><div class="b b4"></div><div class="vign"></div></div>
       <div class="face"><div class="time"></div><div class="date"></div><div class="wx"><ha-icon></ha-icon><span></span></div></div>
@@ -620,10 +922,14 @@ const Ambient = {
     this.kick();
   },
   detach() { this.users = Math.max(0, this.users - 1); if (!this.users) { clearTimeout(this.timer); this.hide(true); } },
-  kick() { clearTimeout(this.timer); if (!this.users || !this.cfg) return; this.timer = setTimeout(() => this.show(), (this.cfg.idle_seconds ?? 120) * 1000); },
+  kick() {
+    clearTimeout(this.timer); if (!this.users || !this.cfg) return;
+    const s = Prefs.get("idle") ?? this.cfg.idle_seconds ?? 120;
+    if (s > 0) this.timer = setTimeout(() => this.show(), s * 1000);
+  },
   period() { const H = new Date().getHours(); return H >= 22 || H < 5 ? "night" : H < 10 ? "morning" : H < 17 ? "day" : "evening"; },
-  show() {
-    if (this.shown || Sheet.entity) { this.kick(); return; }
+  show(force) {
+    if (this.shown || !this.el || (Sheet.isOpen && !force)) { this.kick(); return; }
     this.shown = true; this.paint();
     this.el.classList.remove("leaving"); requestAnimationFrame(() => this.el.classList.add("on"));
   },
@@ -638,7 +944,7 @@ const Ambient = {
     const $ = (s) => this.root.querySelector(s), now = new Date(), cols = this.palettes[this.period()];
     this.root.querySelectorAll(".b").forEach((b, i) => b.style.setProperty("--c", cols[i]));
     const H = now.getHours();
-    this.el.classList.toggle("dim", H >= (this.cfg.dim_from ?? 23) || H < (this.cfg.dim_until ?? 6));
+    this.el.classList.toggle("dim", !!Prefs.get("nightDim") && Veil.night());
     $(".time").textContent = `${this.cfg.hour24 ? String(H).padStart(2, "0") : H % 12 || 12}:${String(now.getMinutes()).padStart(2, "0")}`;
     $(".date").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
     const ws = this.hass?.states[this.cfg.weather];
@@ -651,18 +957,18 @@ const Ambient = {
 
 class PanelAmbientCard extends HTMLElement {
   setConfig(c) { this._config = c; }
-  set hass(hs) { this._hass = hs; if (this._on) { if (!this._attached) { this._attached = true; Ambient.attach(this._config, hs); } Ambient.hass = hs; Ambient.cfg = this._config; } }
+  set hass(hs) { this._hass = hs; Panel.setHass(hs); if (this._on) { if (!this._attached) { this._attached = true; Ambient.attach(this._config, hs); } Ambient.hass = hs; Ambient.cfg = this._config; } }
   connectedCallback() { this.style.display = "none"; this._on = true; if (this._hass && !this._attached) { this._attached = true; Ambient.attach(this._config, this._hass); } }
   disconnectedCallback() { this._on = false; if (this._attached) { this._attached = false; Ambient.detach(); } }
   getCardSize() { return 0; }
 }
 
-for (const [n, c] of [["panel-hero-card", PanelHeroCard], ["panel-forecast-card", PanelForecastCard], ["panel-tiles-card", PanelTilesCard],
+for (const [n, c] of [["panel-hero-card", PanelHeroCard], ["panel-forecast-card", PanelForecastCard], ["panel-lights-card", PanelLightsCard],
   ["panel-media-card", PanelMediaCard], ["panel-ambient-card", PanelAmbientCard]]) customElements.get(n) || customElements.define(n, c);
-window.__panel = { Sheet, Ambient, version: PANEL_VERSION };
+window.__panel = { Sheet, Ambient, Prefs, Veil, version: PANEL_VERSION };
 window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "panel-hero-card", name: "Panel: clock & weather" }, { type: "panel-forecast-card", name: "Panel: forecast" },
-  { type: "panel-tiles-card", name: "Panel: accessory tiles" }, { type: "panel-media-card", name: "Panel: now playing" },
+  { type: "panel-lights-card", name: "Panel: lights & scenes" }, { type: "panel-media-card", name: "Panel: now playing" },
   { type: "panel-ambient-card", name: "Panel: ambient Flow face" });
 console.info(`%c PANEL %c ${PANEL_VERSION} `, "background:#0a84ff;color:#fff;border-radius:4px 0 0 4px;padding:2px 6px", "background:#1d1d1f;color:#fff;border-radius:0 4px 4px 0;padding:2px 6px");
