@@ -73,3 +73,21 @@ Screenshot: `screens/p0-devopts.png`
   ```
 - **Result: "OEM unlocking" is now visible in Developer options** (currently OFF). KnoxGuard is still `Checking`. Screenshot: `screens/p1-devopts2.png`.
 - Lesson: on this build, "Download and install" starts the download right away. Never use it again.
+
+---
+
+## 2026-12-02 — Phase 1: Root (approved by user: OEM unlock, root path, firmware download)
+
+### Step 1: OEM unlocking ON
+- Developer options → OEM unlocking → Enable. Verified `sys.oem_unlock_allowed=1`. No wipe.
+- **Undo:** toggle it off in Developer options. Only do this while the bootloader is locked. With an unlocked bootloader, turning it off can trigger a lock and brick the device.
+
+### Step 2: Stock firmware (in progress)
+- Source: SamFw, https://samfw.com/firmware/SM-X210/XSG/X210XXU6DYD9 (from Samsung's FUS servers)
+- AP `X210XXU6DYD9`, CSC `X210OJM6DYDA` (OJM / XSG), binary rev 6, 5.31 GB, MD5 `fd9c6d16f12336020666bd1a55544466`
+- Downloading via Chrome. It will go to `~/tablet-panel/dl/firmware/` (gitignored).
+
+### Step 3: Magisk
+- Magisk v31.1 from github.com/topjohnwu/Magisk releases, sha256 `89cefac0…26ac6e7` (matches release digest)
+- `adb install Magisk-v31.1.apk` → installed. **Undo:** `adb uninstall com.topjohnwu.magisk`
+- Device: `ro.product.first_api_level=33` → has `init_boot`. Magisk will patch init_boot + vbmeta inside the AP tar.
