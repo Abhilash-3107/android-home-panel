@@ -7,12 +7,12 @@ homeassistant:
       icon: mdi:lamp
     light.wiz_tunable_white_bc598e:
       friendly_name: Tubelight
-      icon: mdi:lightbulb-fluorescent-tube-outline
+      icon: mdi:lightbulb-fluorescent-tube
 
 script:
   panel_scene_relax:
     alias: Relax
-    icon: mdi:sofa-outline
+    icon: mdi:sofa
     sequence:
       - action: light.turn_on
         target: { entity_id: [light.wiz_rgbw_tunable_e25658, light.wiz_tunable_white_bc598e] }
@@ -20,7 +20,7 @@ script:
 
   panel_scene_focus:
     alias: Focus
-    icon: mdi:lightbulb-on-outline
+    icon: mdi:lightbulb-on
     sequence:
       - action: light.turn_on
         target: { entity_id: [light.wiz_rgbw_tunable_e25658, light.wiz_tunable_white_bc598e] }

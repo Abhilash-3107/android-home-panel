@@ -1,10 +1,14 @@
-# Panel design rules (v3, Phase 4b)
+# Panel design rules (v4, Phase 5 HIG polish; first written in Phase 4b)
+
+The full HIG audit, with a finding and link per HIG page, is in `docs/HIG-AUDIT.md`.
 
 These are the rules the wall panel (1280×800 landscape, about 1 m viewing distance) follows. Each one comes from Apple's own guidance (sources at the end).
 `panel.js` implements them, and new cards should follow them too.
 
 ## 1. Hierarchy: a calm main page, details one level deeper
-- **The main page shows only things you glance at or tap once.** That means time/date, weather now plus the forecast, Now Playing, and the lamps (tap = on/off).
+- **The main page shows only things you glance at or tap once.** That means date + clock (on the wallpaper), one weather widget, Now Playing, and the lamps (tap = on/off).
+- **Each topic lives in one place** (HIG Layout: group related items). All weather is in the weather widget (location, temperature, condition, H/L, hourly, next 4 days; today's range is in the header, so the list starts tomorrow).
+  Tapping the widget opens the **Weather sheet** (24 h, every day the source gives, humidity, wind, UV and pressure), as a widget opens its app (HIG Widgets, Charting data).
   Everything else is progressive disclosure, as on HomeView ("shows more information as you move closer") and in the Home app (category → accessory → control).
 - **Scenes live in the Lights sheet**, opened from the "Lights ›" section header, the same way Home's *Lights* category view does it. A scene shows as "on" when every accessory matches its target state, which is how Home highlights scenes.
 - **Per-accessory controls** (brightness, white temperature, colour) open by long-pressing a lamp tile, or from a row in the Lights sheet. This is Home's long-press control.
@@ -39,7 +43,13 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 ## 4. Materials
 - **Glass belongs to the functional layer and is used sparingly** (HIG Materials). The main page has 4 glass surfaces: forecast, Now Playing, and 2 lamp tiles. The clock sits directly on the wallpaper.
   Fewer `backdrop-filter` layers also suits the Snapdragon 695.
-- Main-page cards use the regular variant (blur 30 px plus a luminosity tint) because they carry text. Sheets use a thicker, more opaque glass, the dark-mode "elevated" surface.
+- Main-page cards are **widgets** (HIG Widgets, HomeView section). They use the **regular** variant (blur 30 px plus a tint) because they carry text. Sheets and alerts use a thicker, more opaque glass, the dark-mode "elevated" surface.
+- **Light appearance = light glass with dark ink** (68 % white; `--card-fg` #1d1d1f, `--card-fg-2` 72 %), like light-mode widgets. Dark appearance = 8 % white glass with white ink.
+  Never put white text on light glass: it measured 1.6–2.7:1 in v3. Card CSS takes every colour from the theme tokens `--card-fg/-fg-2/-fg-3/-fill/-fill-2/-strong`, `--wx-*` (weather tints: pale on dark, Apple system colours on light), `--np-art` and `--wall-*`. No hard-coded white.
+- Text on the wallpaper (date, clock, "Lights") stays white, so the light wallpaper must keep white text ≥ 4.5:1 (it was deepened in v4).
+- **Artwork behind text gets a legibility gradient:** the Now Playing art wash is masked out under the caption line (cf. scroll-edge effect) and capped at 30 % (dark) / 20 % (light).
+- **Rim light:** an inset 1 px rim plus a brighter top edge and a faint diagonal sheen (`--glass-sheen`). There's no outer border.
+- **Reduce Transparency** (`prefers-reduced-transparency`) swaps in opaque `--glass-solid` / `--panel-sheet-solid`. **Increase Contrast** (`prefers-contrast: more`) turns secondary text into primary ink.
 - Text on glass uses vibrancy-like opacity tiers: primary 100 %, secondary about 70 %, tertiary about 45 %.
 - Corner radii are concentric (Liquid Glass): card 26 → inner controls 26 − padding, and pills are fully rounded.
 
@@ -48,11 +58,17 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 - **Typography uses Inter (local), weight for hierarchy:** the clock is 200 weight at 190 px, card titles 13 px semibold uppercase in secondary colour (Apple Weather style), primary values 17–24 px semibold, and tabular numbers everywhere.
   Thin weights are only used at display sizes (HIG Typography).
 - **Colour is restrained:** colour appears only where it carries meaning, such as the lamp's actual colour on its icon, weather glyphs, Spotify green, and the switch's system green.
-  Light and dark wallpapers keep white text above 4.5:1 on the glass tint (HIG Color/Dark Mode).
+- **Contrast is measured, not assumed:** every text ≥ 4.5:1 in **both** appearances (≥ 3:1 at ≥ 24 px or bold 19 px+), measured from a real-tablet screenshot (pixel median vs text colour). The v4 numbers are in docs/HIG-AUDIT.md §2.
+- **Icons use one family:** accessories and scenes take filled MDI glyphs (`lamp`, `lightbulb-fluorescent-tube`, `sofa`, `lightbulb-on`, `weather-night`); chrome glyphs are plain (`dots-horizontal`, `close`, `chevron-*`).
+  Transport uses ◀◀ ▶▶ (`mdi:rewind` / `mdi:fast-forward`, Apple's backward.fill / forward.fill), not ⏮⏭.
+- **Buttons:** only the most likely action is prominent. The Now Playing route button is a quiet fill while music plays and the filled primary button only when nothing is playing. Chrome buttons on the wallpaper (⋯) are 44 px circles with a 56 px hit area, the same shape as the sheet's Close button.
+- **Copy:** Title Case for titles, buttons, segments, list rows, scene names and alert titles. Sentence case for status, footers, messages and errors (iOS convention, HIG Writing: one style per element type).
+  Don't repeat information (the lamp sheet's subtitle is blank when the big value already says "Off").
+- **Loading:** show skeleton shapes (`--card-fill`) for content that's still connecting. Never leave a blank card (HIG Loading, Widgets placeholders).
 
 ## 6. Ambient and burn-in
 - **Pixel shift** is a discrete ±3 px move of the whole page every 3 min with a smooth spring. It is not a continuous animation, which would re-rasterise the glass every frame.
-- **Idle face:** after N s (set in Settings: 1/2/5 min or off) the "Flow" face shows, a full-screen clock over slow colour fields with no glass on top. Tap to wake.
+- **Idle face:** date above the time (same order as the main page and the Lock Screen). After N s (set in Settings: 1/2/5 min or off) the "Flow" face shows, a full-screen clock over slow colour fields with no glass on top. Tap to wake.
 - **Night dim** (Settings, default on, 23:00–06:00) puts a 30 % black veil over the page and lowers the Flow face to 42 %.
 
 ## 7. Battery (Phase 4d)
@@ -62,6 +78,13 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 - **Low Power** (on battery ≤ 20 %) cuts what costs power on an LCD: the backlight (capped by HA), the idle face's continuous animation (paused), and the idle delay (≤ 60 s).
 
 ## Sources
+- **Full per-page HIG audit with links: `docs/HIG-AUDIT.md`** (Materials, Color, Dark Mode, Typography, Layout, Motion, Icons, SF Symbols, Accessibility, Writing, Loading, Feedback, Modality, Charting data, Playing audio, Sheets, Alerts, Buttons, Sliders, Toggles, Segmented controls, Widgets incl. HomeView, Live Activities, …)
+- HIG Widgets (HomeView: widgets share the iPhone light/dark/clear/tinted appearances; balance density; 16 pt margins; placeholders): https://developer.apple.com/design/human-interface-guidelines/widgets
+- HIG Accessibility (4.5:1 ≤ 17 pt, 3:1 ≥ 18 pt or bold; 44 pt controls; Reduce Transparency): https://developer.apple.com/design/human-interface-guidelines/accessibility
+- HIG Buttons (prominent style for the most likely action): https://developer.apple.com/design/human-interface-guidelines/buttons
+- HIG Icons (visual consistency, weight matching): https://developer.apple.com/design/human-interface-guidelines/icons
+- HIG Writing (one capitalisation style per element type; next steps on empty screens): https://developer.apple.com/design/human-interface-guidelines/writing
+- HIG Loading: https://developer.apple.com/design/human-interface-guidelines/loading
 - HIG Motion: https://developer.apple.com/design/human-interface-guidelines/motion
 - HIG Materials (Liquid Glass, regular/clear, dimming layer 35 %): https://developer.apple.com/design/human-interface-guidelines/materials
 - HIG Sheets (one at a time, swipe to dismiss, form sheet on a dimmed background, Close on the leading edge): https://developer.apple.com/design/human-interface-guidelines/sheets

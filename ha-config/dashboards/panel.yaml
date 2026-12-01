@@ -1,6 +1,7 @@
 # Home panel dashboard v3 (Apple-grade, see ~/Projects/tablet-panel/DESIGN.md). Viewport on the SM-X210 in landscape: 1280 x 800 CSS px.
 # Admin escape hatch: append ?disable_km to the URL to show HA's header/sidebar.
-# Main page: clock, forecast, Now Playing, lamps. Scenes live in the Lights sheet; appearance/idle settings behind the ⋯ next to the date.
+# Main page: date + clock, weather widget (tap = Weather sheet), Now Playing, lamps. Scenes live in the Lights sheet;
+# appearance/idle settings behind the ⋯ next to the date. v4 (Phase 5, HIG polish): see docs/HIG-AUDIT.md.
 kiosk_mode:
   kiosk: true
 
@@ -14,7 +15,7 @@ views:
         layout_type: custom:grid-layout
         layout:
           grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr)
-          grid-template-rows: 400px minmax(0, 1fr) 190px
+          grid-template-rows: 286px minmax(0, 1fr) 190px
           grid-template-areas: |
             "hero     media"
             "forecast media"
@@ -25,7 +26,7 @@ views:
           mediaquery:
             "(max-width: 900px)":
               grid-template-columns: 1fr
-              grid-template-rows: 380px 560px 190px 340px
+              grid-template-rows: 286px 544px 190px 448px
               grid-template-areas: |
                 "hero"
                 "media"
@@ -33,9 +34,8 @@ views:
                 "forecast"
               height: auto
         cards:
+          # date + clock only; the weather widget below carries all weather (v4)
           - type: custom:panel-hero-card
-            weather: weather.home
-            location: Mumbai
             appearance: input_select.panel_appearance
             more: /dashboard-panel/more
             delay: 0
@@ -46,8 +46,10 @@ views:
             delay: 60
             view_layout: { grid-area: media }
 
+          # weather widget: now + hourly + next 4 days; tap opens the Weather sheet
           - type: custom:panel-forecast-card
             weather: weather.home
+            location: Mumbai
             hours: 7
             days: 4
             delay: 120
@@ -60,15 +62,15 @@ views:
             view_layout: { grid-area: lights }
             lights:
               - { entity: light.wiz_rgbw_tunable_e25658, name: Lamp, icon: "mdi:lamp" }
-              - { entity: light.wiz_tunable_white_bc598e, name: Tubelight, icon: "mdi:lightbulb-fluorescent-tube-outline" }
+              - { entity: light.wiz_tunable_white_bc598e, name: Tubelight, icon: "mdi:lightbulb-fluorescent-tube" }
             scenes:
               - entity: script.panel_scene_relax
                 name: Relax
-                icon: mdi:sofa-outline
+                icon: mdi:sofa
                 match: { light.wiz_rgbw_tunable_e25658: [on, 45, 3000], light.wiz_tunable_white_bc598e: [on, 45, 3000] }
               - entity: script.panel_scene_focus
                 name: Focus
-                icon: mdi:lightbulb-on-outline
+                icon: mdi:lightbulb-on
                 match: { light.wiz_rgbw_tunable_e25658: [on, 100, 5000], light.wiz_tunable_white_bc598e: [on, 100, 5000] }
               - entity: script.panel_scene_night
                 name: Night

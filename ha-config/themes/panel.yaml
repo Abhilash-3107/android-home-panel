@@ -8,11 +8,36 @@ Panel Light:
   panel-fg: "#ffffff"
   panel-fg-2: "rgba(255, 255, 255, 0.76)"
   panel-radius: 26px
-  glass-bg: "rgba(255, 255, 255, 0.16)"
-  glass-border: "rgba(255, 255, 255, 0.24)"
-  glass-hi: "rgba(255, 255, 255, 0.45)"
-  glass-line: "rgba(255, 255, 255, 0.18)"
-  glass-shadow: "rgba(15, 30, 70, 0.18)"
+  # v4 (Phase 5): light regular glass with dark ink, the iPadOS light-appearance widget. White text on the old
+  # 16 % glass measured 1.6-2.7:1 on the tablet; dark ink on this glass is > 10:1 (secondary > 4.5:1).
+  glass-bg: "rgba(255, 255, 255, 0.68)"
+  glass-border: "rgba(255, 255, 255, 0.55)"
+  glass-hi: "rgba(255, 255, 255, 0.9)"
+  glass-sheen: "rgba(255, 255, 255, 0.25)"
+  glass-line: "rgba(29, 29, 31, 0.1)"
+  glass-shadow: "rgba(15, 30, 70, 0.14)"
+  glass-solid: "#eef1f7"
+  card-fg: "#1d1d1f"
+  card-fg-2: "rgba(29, 29, 31, 0.72)"
+  card-fg-3: "rgba(29, 29, 31, 0.4)"
+  card-fill: "rgba(29, 29, 31, 0.09)"
+  card-fill-2: "rgba(29, 29, 31, 0.07)"
+  card-strong: "rgba(29, 29, 31, 0.56)"
+  card-bg-ink: "#ffffff"
+  np-art: "0.2"
+  spotify: "#1aa34a"
+  wall-fill: "rgba(255, 255, 255, 0.2)"
+  wall-shadow: "rgba(0, 20, 60, 0.18)"
+  # weather glyphs on light glass: Apple system colours (light variants)
+  wx-sun: "#ff9500"
+  wx-partly: "#ff9500"
+  wx-moon: "#5856d6"
+  wx-cloud: "#8e8e93"
+  wx-rain: "#007aff"
+  wx-storm: "#ff9500"
+  wx-snow: "#32ade6"
+  wx-alert: "#ff3b30"
+  wx-range: "linear-gradient(90deg, #32ade6, #ffcc00 55%, #ff9500)"
   panel-sheet-bg: "rgba(246, 246, 250, 0.84)"
   panel-sheet-fg: "#1d1d1f"
   panel-sheet-fg-2: "rgba(60, 60, 67, 0.62)"
@@ -22,6 +47,7 @@ Panel Light:
   panel-sheet-fill-2: "rgba(118, 118, 128, 0.2)"
   panel-sheet-sep: "rgba(60, 60, 67, 0.29)"
   panel-sheet-thumb: "#ffffff"
+  panel-sheet-solid: "#f2f2f7"
   ha-font-family-body: var(--panel-font)
   ha-font-family-heading: var(--panel-font)
   primary-font-family: var(--panel-font)
@@ -34,13 +60,14 @@ Panel Light:
   disabled-text-color: "rgba(255, 255, 255, 0.4)"
   divider-color: "rgba(255, 255, 255, 0.18)"
   state-icon-color: "#ffffff"
+  # v4: same hues, deeper values, so white text on the wallpaper (date, clock, "Lights") reaches 4.5:1 (was 2.4:1 under the date)
   lovelace-background: >-
-    radial-gradient(900px 700px at 0% 0%, #2ec5b6 0%, transparent 60%),
-    radial-gradient(900px 800px at 100% 0%, #3f7bf0 0%, transparent 60%),
-    radial-gradient(1000px 800px at 85% 100%, #7b4fe0 0%, transparent 60%),
-    radial-gradient(800px 700px at 0% 100%, #1aa3e8 0%, transparent 60%),
-    linear-gradient(135deg, #1d8fd8 0%, #4a5ee6 100%) fixed
-  primary-background-color: "#2b6fe0"
+    radial-gradient(900px 700px at 0% 0%, #0f7f95 0%, transparent 60%),
+    radial-gradient(900px 800px at 100% 0%, #2f62d8 0%, transparent 60%),
+    radial-gradient(1000px 800px at 85% 100%, #5b3fc8 0%, transparent 60%),
+    radial-gradient(800px 700px at 0% 100%, #1576c0 0%, transparent 60%),
+    linear-gradient(135deg, #1670b8 0%, #3d4fd0 100%) fixed
+  primary-background-color: "#2458c4"
   secondary-background-color: "rgba(255, 255, 255, 0.12)"
   card-background-color: "rgba(255, 255, 255, 0.16)"
   ha-card-background: "rgba(255, 255, 255, 0.16)"
@@ -71,10 +98,22 @@ Panel Dark:
   panel-fg-2: "rgba(255, 255, 255, 0.66)"
   panel-radius: 26px
   glass-bg: "rgba(255, 255, 255, 0.08)"
-  glass-border: "rgba(255, 255, 255, 0.12)"
-  glass-hi: "rgba(255, 255, 255, 0.22)"
+  glass-border: "rgba(255, 255, 255, 0.1)"
+  glass-hi: "rgba(255, 255, 255, 0.2)"
+  glass-sheen: "rgba(255, 255, 255, 0.1)"
   glass-line: "rgba(255, 255, 255, 0.12)"
   glass-shadow: "rgba(0, 0, 0, 0.35)"
+  glass-solid: "#1f1d33"
+  card-fg: "#ffffff"
+  card-fg-2: "rgba(255, 255, 255, 0.7)"
+  card-fg-3: "rgba(255, 255, 255, 0.4)"
+  card-fill: "rgba(255, 255, 255, 0.18)"
+  card-fill-2: "rgba(255, 255, 255, 0.14)"
+  card-strong: "rgba(255, 255, 255, 0.92)"
+  card-bg-ink: "#1d1d1f"
+  np-art: "0.3"
+  wall-fill: "rgba(255, 255, 255, 0.12)"
+  wall-shadow: "rgba(0, 0, 0, 0.1)"
   panel-sheet-bg: "rgba(30, 30, 34, 0.76)"
   panel-sheet-fg: "#ffffff"
   panel-sheet-fg-2: "rgba(235, 235, 245, 0.6)"
@@ -84,6 +123,7 @@ Panel Dark:
   panel-sheet-fill-2: "rgba(118, 118, 128, 0.32)"
   panel-sheet-sep: "rgba(84, 84, 88, 0.6)"
   panel-sheet-thumb: "#636366"
+  panel-sheet-solid: "#1c1c1e"
   ha-font-family-body: var(--panel-font)
   ha-font-family-heading: var(--panel-font)
   primary-font-family: var(--panel-font)
