@@ -1,0 +1,123 @@
+# Panel battery awareness (Phase 4d). See LOG.md "Phase 4d: Battery awareness".
+#
+# Data path (no tokens on the device):
+#   /data/adb/ha/panel-bridge.sh (Android, root) parses `dumpsys battery` every 5 s and writes
+#   /home/homeassistant/.panel/battery.json (inside the chroot) on every plug/status/level change
+#   and at least every 30 s (heartbeat `ts`). On a change it also POSTs the local-only webhook
+#   below, so HA re-reads the file at once instead of waiting for the 30 s scan.
+#   Stale file (bridge stopped, `ts` older than 150 s) or missing file -> entities unavailable.
+#
+# Entities:
+#   sensor.panel_battery               % (device_class battery), attributes = the JSON fields
+#   binary_sensor.panel_power          plugged in (device_class plug)
+#   binary_sensor.panel_charging       actually charging (device_class battery_charging; off when
+#                                      One UI "Protect battery" holds the charge at 80 %)
+#   binary_sensor.panel_low_power      "Low Power": on battery and <= 20 % (change LOW_POWER below).
+#                                      Caps the scheduled backlight (packages/kiosk.yaml) and makes
+#                                      the panel UI shorten its idle delay and still the idle face.
+#   sensor.panel_battery_temperature   °C
+# Low-battery alerts on the panel (20 / 10 / 5 %) are drawn by www/panel/panel.js.
+
+command_line:
+  - sensor:
+      name: Panel battery
+      unique_id: panel_battery
+      command: cat /home/homeassistant/.panel/battery.json
+      command_timeout: 5
+      scan_interval: 30
+      device_class: battery
+      unit_of_measurement: "%"
+      state_class: measurement
+      value_template: "{{ value_json.level }}"
+      availability: >-
+        {{ value_json is defined and value_json is mapping and value_json.get('level') is number
+           and (now().timestamp() - (value_json.get('ts') or 0)) < 150 }}
+      json_attributes:
+        - status
+        - plugged
+        - charging
+        - temperature
+        - voltage
+        - health
+        - protect
+        - protect_threshold
+        - protect_holding
+        - ts
+
+template:
+  - binary_sensor:
+      - name: Panel power
+        unique_id: panel_power
+        device_class: plug
+        availability: "{{ has_value('sensor.panel_battery') }}"
+        state: "{{ state_attr('sensor.panel_battery', 'plugged') not in [none, 'none'] }}"
+
+      - name: Panel charging
+        unique_id: panel_charging
+        device_class: battery_charging
+        availability: "{{ has_value('sensor.panel_battery') }}"
+        state: "{{ state_attr('sensor.panel_battery', 'status') == 'charging' }}"
+
+      - name: Panel low power
+        unique_id: panel_low_power
+        icon: mdi:battery-low
+        availability: "{{ has_value('sensor.panel_battery') }}"
+        # LOW_POWER threshold (%): keep in step with the first alert threshold in panel.js (BATT.thresholds)
+        state: >-
+          {{ state_attr('sensor.panel_battery', 'plugged') in [none, 'none']
+             and states('sensor.panel_battery') | int(100) <= 20 }}
+
+  - sensor:
+      - name: Panel battery temperature
+        unique_id: panel_battery_temperature
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state_class: measurement
+        availability: "{{ has_value('sensor.panel_battery') }}"
+        state: "{{ state_attr('sensor.panel_battery', 'temperature') }}"
+
+automation:
+  - id: panel_battery_refresh
+    alias: "Panel: battery refresh (bridge webhook)"
+    description: "The root bridge pokes this on plug/unplug or level change; re-read battery.json at once."
+    mode: queued
+    max: 3
+    triggers:
+      - trigger: webhook
+        webhook_id: panel-battery-changed
+        allowed_methods: [POST]
+        local_only: true
+    actions:
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.panel_battery
+
+  # A note for whoever opens HA elsewhere (the panel itself shows its own alert).
+  - id: panel_battery_low_notice
+    alias: "Panel: low battery notice"
+    description: "Persistent notification while the panel runs on battery in Low Power; cleared when power is connected."
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.panel_low_power
+        to: "on"
+      - trigger: state
+        entity_id: binary_sensor.panel_power
+        to: "on"
+    actions:
+      - if:
+          - condition: state
+            entity_id: binary_sensor.panel_power
+            state: "on"
+        then:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: panel_battery_low
+        else:
+          - action: persistent_notification.create
+            data:
+              notification_id: panel_battery_low
+              title: Panel battery low
+              message: >-
+                The wall panel is at {{ states('sensor.panel_battery') }}% and running on battery.
+                Connect it to power so it doesn't turn off.
