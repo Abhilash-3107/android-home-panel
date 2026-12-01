@@ -181,3 +181,12 @@ Screenshot: `screens/p0-devopts.png`
 adb shell su -mm -c 'touch /data/adb/ha/disable; pkill -f "[v]env/bin/hass"; /data/adb/ha/ha-chroot.sh umount; rm -rf /data/adb/service.d/homeassistant.sh /data/adb/ha /data/debian'
 ```
 (Unmount BEFORE `rm -rf /data/debian`, otherwise the bind-mounted /dev gets deleted.)
+
+### Onboarding & first integrations (2026-12-02)
+- The user onboarded HA: owner, location Mumbai, Asia/Kolkata, metric, INR. Onboarding added **Met.no** (`weather.home`), Radio Browser, Google Translate TTS and Shopping list.
+- Long-lived token `claude-mac` saved by the user to `~/tablet-panel/.ha_token` (chmod 600, gitignored). Revoke in HA → Profile → Security.
+- Helpers: `tools/ha` (REST), `tools/chroot-py` (run a Python script in the chroot as homeassistant).
+- WiZ: LAN broadcast found 1 bulb, **192.168.1.114** (mac <bulb-mac>, Tunable White 3000–6500 K, no colour).
+  Added through the config flow, giving `light.wiz_tunable_white_bc598e`.
+- **HACS is replaced by the built-in Marketplace** (HA 2026.11, Settings → Marketplace). No HACS install needed.
+  WS commands: `marketplace/repositories/list`, `marketplace/repository/install`, `…/uninstall`, `marketplace/warning/accept` (the user accepts in the UI).
