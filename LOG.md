@@ -101,3 +101,5 @@ Screenshot: `screens/p0-devopts.png`
 - Plan: AP slot only. BL is left empty because it contains a stock vbmeta.
 
 ### Next: Step 4 (bootloader unlock, WIPES) needs an explicit "go"
+- 2026-12-02: User confirmed **root** after hearing the trade-offs (Widevine L3, so Netflix/Prime/Hotstar SD; integrity check fails; Knox trips permanently). Browsing, YouTube HD and Spotify are unaffected. User is doing the bootloader unlock by hand.
+- Note: the first attempt landed in Download mode (short press). No change was made; exited with Vol Down + Side for 7 s or more.
