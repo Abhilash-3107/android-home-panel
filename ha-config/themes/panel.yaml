@@ -1,4 +1,4 @@
-# Apple-style panel themes (Liquid Glass over a vivid wallpaper). Rules: ~/tablet-panel/DESIGN.md
+# Apple-style panel themes (Liquid Glass over a vivid wallpaper). Rules: ~/Projects/tablet-panel/DESIGN.md
 # panel-sheet-*: sheet material (light = light material + dark text, dark = elevated dark).
 # Switched at sunrise/sunset by packages/panel.yaml. Custom panel cards read the --glass-* / --panel-* tokens;
 # standard HA cards get the same material through card-mod (needs card-mod as frontend extra_module_url).

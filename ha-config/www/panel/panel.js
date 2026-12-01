@@ -1,5 +1,5 @@
 /*
- * Home panel frontend module v3 — Apple-grade wall panel (loaded via frontend.extra_module_url). Rules: ~/tablet-panel/DESIGN.md
+ * Home panel frontend module v3 — Apple-grade wall panel (loaded via frontend.extra_module_url). Rules: ~/Projects/tablet-panel/DESIGN.md
  *
  *  custom:panel-hero-card      clock (rolling digits), date, weather now; ⋯ / long-press clock = Settings sheet
  *  custom:panel-forecast-card  glass card: hourly strip + daily range bars

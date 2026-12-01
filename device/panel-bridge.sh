@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # /data/adb/ha/panel-bridge.sh — root bridge between HA (chroot) and Android.
-# Started by /data/adb/service.d/panel-bridge.sh (Magisk). Source: ~/tablet-panel/device/panel-bridge.sh
+# Started by /data/adb/service.d/panel-bridge.sh (Magisk). Source: ~/Projects/tablet-panel/device/panel-bridge.sh
 #
 # 1) Backlight. Reads one line from $REQ (written by HA's shell_command.panel_bridge_write):
 #      auto     -> settings put system screen_brightness_mode 1   (adaptive brightness)
