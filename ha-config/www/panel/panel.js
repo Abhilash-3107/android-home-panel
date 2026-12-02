@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.9.2";
+const PANEL_VERSION = "4.9.3";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1325,16 +1325,15 @@ const BATT = { level: "sensor.panel_battery", low: "binary_sensor.panel_low_powe
 const BOLT = '<svg viewBox="0 0 10 16" aria-hidden="true"><path d="M6.2 0 0 9.1h4.1L3.3 16l6.7-9.6H5.8z"/></svg>';
 // v4.8.4: the level is a number inside the body (iOS 16+). The number is drawn twice: light ink over the empty track and dark ink clipped
 // to the fill, so it reads across the fill edge (same two-ink idea as the lamp tiles). Charging adds a bolt after the number.
-const battGlyph = () => `<span class="bat" role="img"><span class="bb"><span class="bl"></span><span class="bt"><b></b>${BOLT}</span><span class="bt dk"><b></b>${BOLT}</span></span><span class="bn"></span></span>`;
+const battGlyph = () => `<span class="bat" role="img"><span class="bb"><span class="bl"></span><span class="bt"><b></b>${BOLT}</span></span><span class="bn"></span></span>`;
 const BATT_CSS = `
   .bat { display:inline-flex; align-items:center; gap:.07em; --bf: currentColor; line-height:0; flex-shrink:0; }
-  .bat .bb { position:relative; width:2.05em; height:.92em; border-radius:.3em; overflow:hidden; background: color-mix(in srgb, currentColor 38%, transparent); }
+  .bat .bb { position:relative; width:2.05em; height:.92em; border-radius:.3em; overflow:hidden; background: color-mix(in srgb, currentColor 52%, transparent); }
   .bat .bl { position:absolute; left:0; top:0; bottom:0; width: calc(100% * var(--lv, 1)); background: var(--bf); transition: width .6s var(--ease-out), background-color .4s var(--ease-out); }
-  .bat .bt { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:.04em; color: currentColor;
+  .bat .bt { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:.04em; color: rgba(0,0,0,.8);
              font-size:.7em; font-weight:650; letter-spacing:-.02em; line-height:1; font-feature-settings: "tnum" 1; }
-  .bat .bt.dk { color: rgba(0,0,0,.82); clip-path: inset(0 calc(100% - 100% * var(--lv, 1)) 0 0); transition: clip-path .6s var(--ease-out); }
   .bat .bt b { font-weight:inherit; }
-  .bat .bn { width:.1em; height:.32em; margin-left:.05em; border-radius: 0 .12em .12em 0; background: currentColor; opacity:.38; }
+  .bat .bn { width:.1em; height:.32em; margin-left:.05em; border-radius: 0 .12em .12em 0; background: currentColor; opacity:.52; }
   .bat svg { height:.78em; fill: currentColor; display:none; }
   .bat.chg svg { display:block; }
   .bat { --bf: currentColor; } .bat.chg { --bf: #30d158; } .bat.lp { --bf: #ffd60a; } .bat.red { --bf: #ff453a; }
