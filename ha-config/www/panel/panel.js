@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.14.1";
+const PANEL_VERSION = "4.14.3";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -800,6 +800,7 @@ const SHEET_CSS = `
   .spr .qa:active { transform: scale(.9); }
   .spr .qa.busy { opacity: .5; }
   .spr .qa.done { background: var(--ok); color: #fff; }
+  .nosess .spr .qa { display:none; } /* nothing to add to without a Spotify session */
   .note { text-align:center; font-size: 15px; font-weight: 500; color: var(--sh-fg-2); margin: 12px 4px 0; } .note:empty { display:none; }
   .spempty { padding: 18px; font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--sh-fg-2); }
   .spseg { margin-top: 14px; } .spseg.two button[data-i="2"] { display:none; }
@@ -1244,6 +1245,7 @@ const Pages = {
     return { title: "Spotify", el, destroy() { alive = false; io.disconnect(); clearTimeout(noteT); }, sync(hass) {
       const st = hass.states[ent], a = st?.attributes || {}, active = st && !["off", "idle", "unavailable", "standby"].includes(st.state);
       const dl = active && a.source ? `Playing on ${a.source}` : "Choose a Device"; if ($(".dl").textContent !== dl) $(".dl").textContent = dl;
+      el.classList.toggle("nosess", !feat(st, MPF.PLAY_MEDIA));
       paintRecent();
       if (can()) { loadPlaylists(); if (tab === 1) loadRecent(); }
       else if (SP.cache.get(PL)) loadPlaylists();
@@ -2069,6 +2071,10 @@ class PanelMediaCard extends PanelBase {
       .glass.full .cap .on, .glass.full .lst, .glass.full .route { display:none; }
       .glass.full .art { width: 300px; height: 300px; }
       .glass.full .ctl { display:grid; grid-template-columns: var(--btn-s) minmax(0, 1fr) var(--btn-s); align-items:center; }
+      /* v4.14.2: pinned columns, so hiding shuffle/repeat on the resting face can't slide the trio / Resume into the 44 px shuffle slot */
+      .glass.full .ctl > [data-a=shuffle] { grid-column: 1; } .glass.full .ctl .mid { grid-column: 2; } .glass.full .ctl > [data-a=repeat] { grid-column: 3; }
+      .glass.rest .slp { visibility:hidden; } /* no sleep timer with nothing playing */
+      .glass.full.rest .vol { display:none; } /* resting face in the player: Resume centred in the free space, no empty volume row */
       .glass.full .vol { padding-bottom: 4px; }
       /* full: shuffle / repeat flank the transport; filled ink when on */
       .ib.sm { width: var(--btn-s); height: var(--btn-s); border-radius: 12px; color: var(--card-fg-2); transition: background-color .25s var(--ease-out), color .25s var(--ease-out); }
