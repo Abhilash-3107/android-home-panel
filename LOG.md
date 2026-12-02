@@ -646,3 +646,10 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **Fix:** the card's play button now uses `Media.toggle`, and `_update` and `_pos` read `Media.isPlaying`. The glyph, the "Now Playing"/"Paused" headline, the art scale and the progress bar change on the tap. While HA hasn't confirmed (`Media.pending()`, ≤ 12 s), the bar freezes at the tap for a pause and runs from the tap for a play. The card's 1 s tick repaints when an optimistic state starts (e.g. from the idle face) or lapses. On a Spotify error the card reverts and flashes "Spotify couldn’t do that right now".
 - **Not verified on real playback:** Spotify was paused on the owner's MacBook at 100 % volume, so no play test was run. Deployed, the panel loads, no console errors.
 - **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
+
+## Phase 12.1 — play/pause: explicit commands, no false "couldn't do that" (v4.8.3) — 2026-12-02
+- **Owner report:** "Spotify couldn’t do that right now" after pausing. HA's log showed 6 × `SpotifyForbiddenError 403 "Player command failed: Restriction violated"` (17:42–17:43), mostly from `async_media_play` while the owner was pausing.
+- **Cause:** `media_play_pause` makes HA choose play or pause from its own state, which lags Spotify by up to the 10 s poll. HA thought the music was paused, so it sent play to a playing player, and Spotify refused. HA hands the frontend only "Unknown error" for this.
+- **Fix (`Media.toggle`, used by the card and the idle face):** send `media_play` / `media_pause` according to what the UI showed when tapped. On a rejection, `update_entity`, wait 400 ms, and flash/revert only if Spotify is not already in the wanted state. `media_play_pause` is no longer used anywhere.
+- **Verified:** deployed, syntax OK. Not yet exercised against a live 403 (the owner was using Spotify).
+- **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
