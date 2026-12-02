@@ -32,6 +32,13 @@ input_number:
     step: 1
     unit_of_measurement: "%"
 
+input_button:
+  # Pressed by the root power-key watcher (device/power-key.sh) via the webhook below; the panel UI
+  # shows the idle face whenever this button's state (last-pressed timestamp) changes.
+  panel_screensaver:
+    name: Panel screensaver
+    icon: mdi:monitor-screenshot
+
 input_boolean:
   panel_kiosk_lock:
     name: Panel kiosk lock
@@ -111,6 +118,20 @@ automation:
           entity_id: input_select.panel_backlight_override
         data:
           option: Schedule
+
+  # Power key, single press: the watcher re-wakes the screen and pokes this; the panel shows the idle face.
+  - id: kiosk_panel_power_key
+    alias: "Kiosk: power key -> screensaver"
+    mode: single
+    triggers:
+      - trigger: webhook
+        webhook_id: panel-power-key
+        allowed_methods: [POST]
+        local_only: true
+    actions:
+      - action: input_button.press
+        target:
+          entity_id: input_button.panel_screensaver
 
   - id: kiosk_panel_lock
     alias: "Kiosk: panel kiosk lock"

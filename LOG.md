@@ -615,3 +615,15 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **What:** the media card's 1 s tick: when the estimated position reaches the track's duration while playing, `Media.refreshSoon` (update_entity at +1 s and +4 s). Once per track run (key = track id + start time, so a seek or a repeat re-arms it). ~2 extra API calls per song vs 360/h from the poll; owner declined faster polling (rate limits). Changes made on another device (skip/pause) still take up to 10 s.
 - **Verified:** harness: 3 s before the end → exactly 2 update_entity calls, none afterwards. Deployed; not seen on a real track change (Spotify was idle).
 - **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
+
+## Phase 11 — power key: single press = screensaver, double press = off (v4.8.0) — 2026-12-02
+- **Owner asked:** the lock button should show the screensaver, while keeping the power menu on long press, and moving "screen off" to a double press. This replaces the Phase 2 decision to leave the power button alone.
+- **How (key is only read, never remapped):** `device/power-key.sh` → `/data/adb/ha/power-key.sh`, started by `/data/adb/service.d/power-key.sh`. It reads `getevent -l /dev/input/event0` (qpnp_pon: KEY_POWER and KEY_VOLUMEDOWN) and only acts on KEY_POWER:
+  - single press with the screen on: waits for Android's own sleep (backlight `panel0-backlight` = 0, ~0.47 s), sends `KEYCODE_WAKEUP`, POSTs the local-only webhook `panel-power-key`. HA (`packages/kiosk.yaml`) presses `input_button.panel_screensaver`, and panel.js (`PanelAmbientCard.set hass`) calls `Ambient.show(true)` when that button's state changes (not over an open Alert).
+  - single press with the screen off: a normal wake; nothing else happens.
+  - double press (second press within 0.45 s of the release): after 0.6 s, `KEYCODE_SLEEP` if the screen is on.
+  - held > 0.6 s: ignored (One UI power menu, `function_key_config_longpress` unchanged).
+- **One UI double press:** it was set to launch the camera (`function_key_config_doublepress=1`, the camera package is installed). Now `settings put global function_key_config_doublepress 0`, also set again on every boot by the service.d script.
+- **Measured:** with or without One UI's double press, the screen goes off ~0.47–0.50 s after a single press, so the blink can't be removed without remapping the key (not done: it changes system files and risks losing the only physical sleep/power-menu key).
+- **Verified on the tablet** with real kernel key events injected through `sendevent` on event0. All four cases pass: single → face shown (screenshot), double → Dozing, long press → "Tablet options" power menu, press from off → Awake on Fully with nothing logged. Not yet tried with a finger on the physical key.
+- **Undo:** `touch /data/adb/ha/power-key.disable` then press the key once (the loop exits on the next event; or kill the pid in `/data/adb/ha/power-key.pid`), `rm /data/adb/service.d/power-key.sh /data/adb/ha/power-key.*`, `settings put global function_key_config_doublepress 1`, `git revert <this commit>`, `tools/deploy-config restart`.
