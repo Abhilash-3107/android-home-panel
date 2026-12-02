@@ -530,3 +530,13 @@ Files: `www/panel/panel.js` (v4.1.0), `configuration.yaml` (`?v=4.1.0`), `dashbo
 - **Owner action:** delete + re-add the Deco reservation and reboot the main Deco so it hands out .112 again (tools work either way).
 - **Weather:** met.no labels the 17:00 IST hour `clear-night` though Mumbai sunset is ~17:59, so 5 pm showed a moon. Hourly icons now treat `clear-night` as `sunny` and decide day/night from `sun.sun` (sheet + card). Verified on the tablet: 5 pm sun, 6 pm moon. Also seen: full-size player expands when Spotify is paused/playing (light theme).
 - **Undo:** `git revert <this commit>` then `tools/deploy-config restart`.
+
+## Phase 5.3 — music slow to appear / panel "disconnecting" (v4.1.2) — 2026-12-02
+- **Symptom:** music playing but the panel showed nothing for a long time; the panel kept "disconnecting".
+- **Cause:** 12:38–12:55 the home internet was flaky (around the Deco reservation change/reboot): Spotify API timeouts → `media_player` went `unavailable` every few polls; WiZ and SSDP errors. Fully Kiosk had `reloadOnInternet=true`, so every time internet came back it **reloaded the whole dashboard** (16 reloads in 17 min, each with a toast), dropping the live connection and blanking Now Playing. Normally, Spotify is polled only every 30 s (no push API), so remote playback took up to 30 s to show.
+- **Fixes:**
+  1. Fully `reloadOnInternet` → false (`device/fully-prefs.sh`, applied). HA is on localhost and its frontend reconnects by itself; `reloadPageFailure 15` still covers real page-load failures.
+  2. `panel.js` Now Playing holds the last good Spotify state for up to 2 min while the entity is `unavailable` (one failed poll no longer collapses the card).
+  3. Automation `panel_spotify_fast_poll` (packages/panel.yaml): `homeassistant.update_entity` on the Spotify player every 10 s → new playback shows within ~10 s.
+- **Verified:** no kiosk reloads after relaunch, no Spotify errors since restart, Now Playing live on the tablet (screens/v4.1.2-main.png). Wi-Fi itself was healthy (RSSI −46, no drops).
+- **Undo:** `git revert <this commit>`; Fully: set `reloadOnInternet true` in fully-prefs.sh and rerun it as root; `tools/deploy-config restart`.

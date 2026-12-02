@@ -68,3 +68,17 @@ automation:
           name: >-
             {% set m = states('input_select.panel_appearance') %}
             {{ 'Panel Dark' if m == 'Dark' or (m != 'Light' and is_state('sun.sun', 'below_horizon')) else 'Panel Light' }}
+
+  # Spotify has no push API; HA polls it every 30 s, so music started on another device could take up to
+  # 30 s to appear. Poll every 10 s instead (one light API call each; well inside Spotify's rate limits).
+  - id: panel_spotify_fast_poll
+    alias: "Panel: refresh Spotify every 10 s"
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        seconds: "/10"
+    actions:
+      - action: homeassistant.update_entity
+        target:
+          entity_id: media_player.spotify
+        continue_on_error: true
