@@ -678,3 +678,9 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **Verified on the tablet:** the menu renders under ⋯ with the correct checkmarks; tap outside closes it; Settings opens the sheet; Dim at Night toggles off and back on via the menu (checkmark follows); Show Idle Screen Now shows the face (v4.9.2); the Settings sheet now shows Dim at Night on.
 - **Deploy gotcha hit again:** a same-version push (4.9.0) was not picked up; always bump `?v=`.
 - **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
+
+## Phase 14.1 — battery digits in one colour (v4.9.3, 2026-12-02)
+- Owner: at 66 % the number inside the battery was split into two colours at the fill edge and looked cut.
+- Fix: removed the second (clipped) text layer; the digits (and charging bolt) are always dark ink, the empty track is lighter (38 % → 52 % white) so dark digits read over both halves, as iOS dark mode. Tip opacity matched.
+- Verified: screenshot at 66 % on battery, digits solid and legible.
+- Undo: revert this commit, redeploy.
