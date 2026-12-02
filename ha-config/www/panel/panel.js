@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.17.0";
+const PANEL_VERSION = "4.18.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -672,6 +672,44 @@ const SP = {
 const nightWindow = () => { const c = Ambient.cfg || {}, f = (h) => `${String(h).padStart(2, "0")}:00`; return `${f(c.dim_from ?? 23)} to ${f(c.dim_until ?? 6)}`; };
 
 /* ---------- the sheet: one at a time, pages pushed inside it ---------- */
+/* weather page CSS (the Weather sheet and, v4.18, the back of the weather card). Sheet tokens: --sh-fg/-fg-2/-fg-3/-group/-fill/-sep */
+const WXP_CSS = `
+  .sec { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--sh-fg-2); margin: 22px 4px 10px; }
+  .wnow { text-align:center; margin: -4px 0 6px; }
+  .wnow .tp { font-size: 76px; font-weight: 200; letter-spacing: -3px; line-height: 1; margin-left: 18px; }
+  .wnow .cd { font-size: 20px; font-weight: 600; margin-top: 6px; }
+  .wnow .hl { font-size: 17px; font-weight: 500; color: var(--sh-fg-2); margin-top: 3px; }
+  .hscroll { display:flex; gap: 4px; overflow-x:auto; overscroll-behavior: contain; touch-action: pan-x; scrollbar-width:none; padding: 0 12px; }
+  .hscroll::-webkit-scrollbar { display:none; }
+  .wcard { background: var(--sh-group); border-radius: 20px; padding: 14px 18px; }
+  .hc { flex: 0 0 60px; display:flex; flex-direction:column; align-items:center; gap: 4px; }
+  .hc .l { font-size: 15px; font-weight: 600; color: var(--sh-fg-2); } .hc:first-child .l { color: var(--sh-fg); }
+  .hc ha-icon { --mdc-icon-size: 28px; }
+  .hc .p { font-size: 13px; font-weight: 700; color: var(--wx-rain, #7dd3fc); height: 15px; }
+  .hc .t { font-size: 19px; font-weight: 600; }
+  .dr { display:grid; grid-template-columns: 64px 30px 42px 1fr 42px; align-items:center; gap: 12px; height: 50px; position:relative; }
+  .dr + .dr::before { content:""; position:absolute; top:0; left:0; right:0; height:1px; background: var(--sh-sep); transform: scaleY(.5); }
+  .dr .n { font-size: 17px; font-weight: 600; } .dr ha-icon { --mdc-icon-size: 26px; }
+  .dr .lo { font-size: 17px; font-weight: 600; color: var(--sh-fg-2); text-align:right; } .dr .hi { font-size: 17px; font-weight: 600; }
+  .rbar { position:relative; height: 8px; border-radius: 4px; background: var(--sh-fill); }
+  .rbar i { position:absolute; top:0; bottom:0; border-radius: 4px; background: var(--wx-range, linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c)); }
+  ${NOWDOT_CSS}
+  .tiles { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tile { background: var(--sh-group); border-radius: 20px; padding: 14px 18px 16px; }
+  .tile .k { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--sh-fg-2); display:flex; align-items:center; gap: 6px; }
+  .tile .k ha-icon { --mdc-icon-size: 16px; }
+  .tile .v { font-size: 28px; font-weight: 600; letter-spacing: -.5px; margin-top: 8px; }
+  .tile .s { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); margin-top: 2px; }
+  .sk { background: var(--sh-fill); border-radius: 8px; }
+  .attr { font-size: 12px; color: var(--sh-fg-3); text-align:center; margin-top: 18px; }
+  .aqh { display:flex; align-items:baseline; gap: 12px; } .aqv { font-size: 34px; font-weight: 600; letter-spacing: -.8px; } .aqk { font-size: 20px; font-weight: 600; }
+  .aqbar { position:relative; height: 6px; border-radius: 3px; margin: 12px 0 14px;
+           background: linear-gradient(90deg, #34c759, #a3d65c 25%, #ffd60a 42%, #ff9f0a 58%, #ff453a 75%, #b0263a); }
+  .aqbar i { position:absolute; top:50%; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2.5px var(--sh-group), 0 1px 4px rgba(0,0,0,.3);
+             transform: translate(-50%, -50%); transition: left var(--dur-smooth) var(--spring-smooth); }
+  .aqld, .aqun { display:none; }
+  .aqs { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); line-height: 1.45; }
+`;
 const SHEET_CSS = `
   :host { position:fixed; inset:0; z-index: 9; pointer-events:none; font-family: var(--panel-font, Inter, system-ui, sans-serif);
           color: var(--sh-fg); font-feature-settings: "tnum" 1, "cv11" 1; -webkit-font-smoothing: antialiased;
@@ -819,41 +857,7 @@ const SHEET_CSS = `
   .spempty { padding: 18px; font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--sh-fg-2); }
   .spseg { margin-top: 14px; } .spseg.two button[data-i="2"] { display:none; }
   .tabs .sec { margin-top: 18px; } .tabs .sec:first-child { margin-top: 4px; }
-  /* weather sheet */
-  .wnow { text-align:center; margin: -4px 0 6px; }
-  .wnow .tp { font-size: 76px; font-weight: 200; letter-spacing: -3px; line-height: 1; margin-left: 18px; }
-  .wnow .cd { font-size: 20px; font-weight: 600; margin-top: 6px; }
-  .wnow .hl { font-size: 17px; font-weight: 500; color: var(--sh-fg-2); margin-top: 3px; }
-  .hscroll { display:flex; gap: 4px; overflow-x:auto; overscroll-behavior: contain; touch-action: pan-x; scrollbar-width:none; padding: 0 12px; }
-  .hscroll::-webkit-scrollbar { display:none; }
-  .wcard { background: var(--sh-group); border-radius: 20px; padding: 14px 18px; }
-  .hc { flex: 0 0 60px; display:flex; flex-direction:column; align-items:center; gap: 4px; }
-  .hc .l { font-size: 15px; font-weight: 600; color: var(--sh-fg-2); } .hc:first-child .l { color: var(--sh-fg); }
-  .hc ha-icon { --mdc-icon-size: 28px; }
-  .hc .p { font-size: 13px; font-weight: 700; color: var(--wx-rain, #7dd3fc); height: 15px; }
-  .hc .t { font-size: 19px; font-weight: 600; }
-  .dr { display:grid; grid-template-columns: 64px 30px 42px 1fr 42px; align-items:center; gap: 12px; height: 50px; position:relative; }
-  .dr + .dr::before { content:""; position:absolute; top:0; left:0; right:0; height:1px; background: var(--sh-sep); transform: scaleY(.5); }
-  .dr .n { font-size: 17px; font-weight: 600; } .dr ha-icon { --mdc-icon-size: 26px; }
-  .dr .lo { font-size: 17px; font-weight: 600; color: var(--sh-fg-2); text-align:right; } .dr .hi { font-size: 17px; font-weight: 600; }
-  .rbar { position:relative; height: 8px; border-radius: 4px; background: var(--sh-fill); }
-  .rbar i { position:absolute; top:0; bottom:0; border-radius: 4px; background: var(--wx-range, linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c)); }
-  ${NOWDOT_CSS}
-  .tiles { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .tile { background: var(--sh-group); border-radius: 20px; padding: 14px 18px 16px; }
-  .tile .k { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--sh-fg-2); display:flex; align-items:center; gap: 6px; }
-  .tile .k ha-icon { --mdc-icon-size: 16px; }
-  .tile .v { font-size: 28px; font-weight: 600; letter-spacing: -.5px; margin-top: 8px; }
-  .tile .s { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); margin-top: 2px; }
-  .sk { background: var(--sh-fill); border-radius: 8px; }
-  .attr { font-size: 12px; color: var(--sh-fg-3); text-align:center; margin-top: 18px; }
-  .aqh { display:flex; align-items:baseline; gap: 12px; } .aqv { font-size: 34px; font-weight: 600; letter-spacing: -.8px; } .aqk { font-size: 20px; font-weight: 600; }
-  .aqbar { position:relative; height: 6px; border-radius: 3px; margin: 12px 0 14px;
-           background: linear-gradient(90deg, #34c759, #a3d65c 25%, #ffd60a 42%, #ff9f0a 58%, #ff453a 75%, #b0263a); }
-  .aqbar i { position:absolute; top:50%; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2.5px var(--sh-group), 0 1px 4px rgba(0,0,0,.3);
-             transform: translate(-50%, -50%); transition: left var(--dur-smooth) var(--spring-smooth); }
-  .aqld, .aqun { display:none; }
-  .aqs { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); line-height: 1.45; }
+  ${WXP_CSS}
   @media (prefers-reduced-transparency: reduce) { .sheet { background: var(--panel-sheet-solid, #1c1c1e); backdrop-filter:none; -webkit-backdrop-filter:none; } }
   @media (prefers-reduced-motion: reduce) {
     .sheet { transform: none !important; transition: opacity .25s ease; }
@@ -1829,7 +1833,23 @@ class PanelHeroCard extends PanelBase {
    on its range bar (Apple Weather). Viewed from a metre away: fewer details, larger type (HIG Widgets). Hourly lives in the
    Weather sheet (tap), whose forecast is prefetched here. Skeleton shapes while the forecast subscription is connecting. */
 class PanelForecastCard extends PanelBase {
-  _onDisconnect() { this._u1?.(); this._u2?.(); this._u1 = this._u2 = null; clearTimeout(this._aqt); }
+  _onDisconnect() { this._u1?.(); this._u2?.(); this._u1 = this._u2 = null; clearTimeout(this._aqt); clearTimeout(this._fbT); this._wp?.destroy?.(); this._wp = null; }
+  _idle() { clearTimeout(this._fbT); if (this._flipped) this._fbT = setTimeout(() => this._turn(false), 45000); }
+  _turn(to) {
+    const g = this._root.querySelector(".glass"); to = to ?? !this._flipped;
+    if (this._turning) { this._turnQ = true; return; }
+    if (to === !!this._flipped) return;
+    g.classList.remove("squeeze"); this._turning = true;
+    const swap = () => {
+      this._flipped = to; g.classList.toggle("flipped", to); g.setAttribute("aria-label", to ? "Weather summary" : "Weather details");
+      if (to) { // build the Weather page on the back; it subscribes to the forecasts while it exists
+        this._wp = Pages.weather({ weather: this._config.weather, location: this._config.location, hour24: this._config.hour24, aqi: this._config.aqi });
+        const sc = this._root.querySelector(".wsc"); sc.innerHTML = ""; sc.scrollTop = 0; sc.appendChild(this._wp.el); this._wp.sync(this._hass);
+      } else { this._wp?.destroy?.(); this._wp = null; this._root.querySelector(".wsc").innerHTML = ""; }
+      this._update(); this._idle();
+    };
+    flipCard(g, to, swap, () => { this._turning = false; if (this._turnQ) { this._turnQ = false; this._turn(); } });
+  }
   _build() {
     const nd = this._config.days || 3, aq = !!this._config.aqi;
     this._root.innerHTML = `<style>${HOST}${GLASS}${NOWDOT_CSS}
@@ -1847,7 +1867,7 @@ class PanelForecastCard extends PanelBase {
       .aq > div.on { opacity:1; }
       .aq i { width: 10px; height: 10px; border-radius: 50%; flex-shrink:0; }
       .aq .hol { background: transparent; box-shadow: inset 0 0 0 2px var(--card-fill, rgba(255,255,255,.16)); }
-      .days { flex:1; display:flex; flex-direction:column; justify-content:space-around; padding-top: 6px; }
+      .glass > .days { flex:1; display:flex; flex-direction:column; justify-content:space-around; padding-top: 6px; }
       .d { height: 64px; display:grid; grid-template-columns: 76px 34px 52px minmax(0,1fr) 52px; align-items:center; gap: 14px; }
       .dn { font-size: 22px; font-weight: 600; }
       .d ha-icon { --mdc-icon-size: 30px; }
@@ -1856,18 +1876,43 @@ class PanelForecastCard extends PanelBase {
       .bar { position:relative; height: 8px; border-radius: 4px; background: var(--card-fill, rgba(255,255,255,.16)); }
       .fill { position:absolute; top:0; bottom:0; border-radius: 4px; background: var(--wx-range, linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c)); }
       .sk { background: var(--card-fill, rgba(255,255,255,.16)); border-radius: 7px; }
-      .glass.press:active, .glass.press.down { transform: scale(.98); }
+      .glass { transition: transform var(--dur-snappy) var(--spring-snappy); -webkit-tap-highlight-color: transparent; }
+      .glass.squeeze { transform: scale(.97); }
+      ${TURN_CSS}
+      /* v4.18 back: the Weather page (hourly, 10 days, air quality, conditions) scrolling inside the card; tapping its header flips home */
+      .wb { display:none; }
+      .glass.flipped > .now, .glass.flipped > .days { display:none; }
+      .glass.flipped .wb { display:flex; flex-direction:column; flex:1; min-height:0;
+        --sh-fg: var(--card-fg, #fff); --sh-fg-2: var(--muted); --sh-fg-3: var(--card-fg-3, rgba(255,255,255,.4)); --sh-group: var(--card-fill, rgba(255,255,255,.1));
+        --sh-fill: var(--card-fill, rgba(255,255,255,.16)); --sh-sep: var(--glass-line, rgba(255,255,255,.16)); }
+      .wbh { display:flex; align-items:baseline; gap: 10px; padding-bottom: 4px; flex-shrink:0; }
+      .wbh .wl { font-size: 17px; font-weight: 600; } .wbh .wn { font-size: 17px; font-weight: 500; }
+      .wsc { flex:1; min-height:0; overflow-y:auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width:none; margin: 0 0 -20px; padding: 0 0 24px; cursor:auto;
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 24px), transparent 100%); }
+      .wsc::-webkit-scrollbar { display:none; }
+      .wsc .wnow { display:none; }
+      @scope (.wsc) { ${WXP_CSS} } /* the page's class names (.days, .aqv, .tp ...) overlap the front's: keep its rules on the back */
+      .wsc .sec { margin: 18px 0 8px; } .wsc .wnow + .sec { margin-top: 10px; }
     </style>
-    <div class="glass press" role="button" tabindex="0" aria-label="Weather details">
+    <div class="glass" role="button" tabindex="0" aria-label="Weather details">
       <div class="now"><div><div class="loc"></div><div class="tp"><span class="sk" style="display:inline-block;width:120px;height:68px"></span></div>
         ${aq ? `<div class="aq"><div class="aqv"></div>
           <div class="aql"><i class="sk" style="background:var(--card-fill)"></i><span class="sk" style="width:64px;height:14px"></span><span class="sk" style="width:96px;height:14px"></span></div>
           <div class="aqu muted"><i class="hol"></i>AQI unavailable</div></div>` : ""}</div>
         <div class="rt"><ha-icon></ha-icon><div class="cd"></div></div></div>
-      <div class="days">${'<div class="d"><div class="sk" style="height:16px;grid-column:1/-1"></div></div>'.repeat(nd)}</div></div>`;
+      <div class="days">${'<div class="d"><div class="sk" style="height:16px;grid-column:1/-1"></div></div>'.repeat(nd)}</div>
+      <div class="wb"><div class="wbh"><span class="wl"></span><span class="wn muted"></span></div><div class="wsc"></div></div></div>`;
     const w = this._config.weather, g = this._root.querySelector(".glass");
-    bindPress(g, { onTap: (r) => { haptic(); Sheet.open({ type: "weather", weather: w, location: this._config.location, hour24: this._config.hour24, aqi: this._config.aqi }, r); } });
-    // the hourly forecast is only prefetched (the Weather sheet shows it), so the sheet opens with data
+    // v4.18 tap = flip (the Weather sheet moved onto the card's back). Taps and swipes inside the back's scroller never flip it.
+    let down = null, armed = false;
+    const cancel = () => { down = null; g.classList.remove("squeeze"); };
+    g.addEventListener("pointerdown", (e) => { this._idle(); if (e.button > 0 || e.target.closest(".wsc")) return; down = { x: e.clientX, y: e.clientY }; if (!this._turning) g.classList.add("squeeze"); });
+    g.addEventListener("pointermove", (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) cancel(); });
+    g.addEventListener("pointercancel", cancel); g.addEventListener("pointerleave", cancel);
+    g.addEventListener("pointerup", () => { armed = !!down; cancel(); });
+    g.addEventListener("click", (e) => { if (!armed || e.target.closest(".wsc")) return; armed = false; haptic(); this._turn(); });
+    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._turn(); } });
+    // the hourly forecast is prefetched, so the back opens with data
     this._u1 = subscribeForecast(this._hass, w, "hourly", () => {});
     this._u2 = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._paint(); this._update(); });
   }
@@ -1883,6 +1928,11 @@ class PanelForecastCard extends PanelBase {
     $(".tp").textContent = `${r0(ws.attributes.temperature)}°`;
     $(".cd").textContent = COND[ws.state] || ws.state;
     placeDot($(".days"), ws.attributes.temperature);
+    if (this._flipped) { // back header: place, now, today's range
+      const t = this._daily?.[0], wn = `${r0(ws.attributes.temperature)}° ${COND[ws.state] || ws.state}${t ? ` · H:${r0(t.temperature)}° L:${r0(t.templow)}°` : ""}`;
+      if ($(".wl").textContent !== loc) $(".wl").textContent = loc; if ($(".wn").textContent !== wn) $(".wn").textContent = wn;
+      this._wp?.sync(this._hass);
+    }
   }
   _aqi() { // fixed 30 px slot: value | loading skeleton | unavailable, crossfading by opacity
     const $ = (s) => this._root.querySelector(s), st = aqiState(this._hass, this._config.aqi), q = st.q;
@@ -1948,6 +1998,26 @@ class PanelLightsCard extends PanelBase {
 /* ---------- now playing ----------
    v4.6: art 272 px, album line, background tinted from the art (npTint), seekable progress bar (drag only), shared slider anatomy,
    a list button next to the route button opens the Spotify sheet. */
+/* v4.18 card flip, shared by Now Playing and the weather card: turn to edge-on (ease-in), swap() at 90°, turn back (slight overshoot).
+   .turning drops the backdrop blur for the turn (Chromium drops or flickers backdrop-filter under 3D transforms). Reduce Motion = crossfade. */
+const TURN_CSS = `.glass.turning { backdrop-filter:none; -webkit-backdrop-filter:none; background: var(--glass-solid, #24243a); will-change: transform; }`;
+function flipCard(g, to, swap, done) {
+  if (REDUCED) {
+    g.style.transition = "opacity .16s ease"; g.style.opacity = "0";
+    setTimeout(() => { swap(); g.style.opacity = ""; setTimeout(() => { g.style.transition = ""; done(); }, 180); }, 160);
+    return;
+  }
+  const d = to ? 1 : -1;
+  g.classList.add("turning");
+  g.style.transition = "transform .16s cubic-bezier(.5,0,1,1)"; g.style.transform = `perspective(1600px) rotateY(${90 * d}deg)`;
+  setTimeout(() => {
+    swap();
+    g.style.transition = "none"; g.style.transform = `perspective(1600px) rotateY(${-90 * d}deg)`; g.getBoundingClientRect();
+    g.style.transition = "transform .34s cubic-bezier(.2,.9,.3,1.12)"; g.style.transform = "perspective(1600px) rotateY(0deg)";
+    setTimeout(() => { g.style.transition = ""; g.style.transform = ""; g.classList.remove("turning"); done(); }, 360);
+  }, 165);
+}
+
 class PanelMediaCard extends PanelBase {
   _onConnect() { clearInterval(this._t); this._t = setInterval(() => { const o = Media.pending(); if (o !== this._opt) { this._opt = o; this._update(); } else this._progress(); }, 1000); } // repaint when an optimistic play/pause starts (idle face) or lapses
   _onDisconnect() { clearInterval(this._t); }
@@ -1991,20 +2061,7 @@ class PanelMediaCard extends PanelBase {
     const swap = () => { this._flipped = to; g.classList.toggle("flipped", to); this._likeId = undefined; this._upKey = null; this._update(); this._flipIdle(); };
     const done = () => { this._turning = false; if (this._turnQ) { this._turnQ = false; this._turn(); } };
     this._turning = true;
-    if (REDUCED) {
-      g.style.transition = "opacity .16s ease"; g.style.opacity = "0";
-      setTimeout(() => { swap(); g.style.opacity = ""; setTimeout(() => { g.style.transition = ""; done(); }, 180); }, 160);
-      return;
-    }
-    const d = to ? 1 : -1;
-    g.classList.add("turning");
-    g.style.transition = "transform .16s cubic-bezier(.5,0,1,1)"; g.style.transform = `perspective(1600px) rotateY(${90 * d}deg)`;
-    setTimeout(() => {
-      swap();
-      g.style.transition = "none"; g.style.transform = `perspective(1600px) rotateY(${-90 * d}deg)`; g.getBoundingClientRect();
-      g.style.transition = "transform .34s cubic-bezier(.2,.9,.3,1.12)"; g.style.transform = "perspective(1600px) rotateY(0deg)";
-      setTimeout(() => { g.style.transition = ""; g.style.transform = ""; g.classList.remove("turning"); done(); }, 360);
-    }, 165);
+    flipCard(g, to, swap, done);
   }
   _flipIdle() { clearTimeout(this._fbT); if (this._flipped) this._fbT = setTimeout(() => this._turn(false), 45000); }
   /* v4.16 the back's library. Loaded only while flipped: Up Next = panel_spotify.queue (per track), Recently Played and Playlists = browse_media
@@ -2225,8 +2282,7 @@ class PanelMediaCard extends PanelBase {
       .lnote { font-size: 14px; font-weight: 500; padding: 8px 0; }
       .lnote:empty { display:none; }
       .glass.cmp.flipped .lst { display:none; } /* the library is right here */
-      /* while turning: no backdrop blur (Chromium drops or flickers backdrop-filter under 3D transforms); the opaque fill + tint stand in for ~0.5 s */
-      .glass.turning { backdrop-filter:none; -webkit-backdrop-filter:none; background: var(--glass-solid, #24243a); will-change: transform; }
+      ${TURN_CSS}
       .glass.full .cap .on, .glass.full .lst, .glass.full .route { display:none; }
       .glass.full .art { width: 300px; height: 300px; }
       .glass.full .ctl { display:grid; grid-template-columns: var(--btn-s) minmax(0, 1fr) var(--btn-s); align-items:center; }
