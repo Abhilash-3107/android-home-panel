@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.19.0";
+const PANEL_VERSION = "4.20.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2236,6 +2236,8 @@ class PanelMediaCard extends PanelBase {
       .art div { position:absolute; inset:0; background-size:cover; background-position:center; opacity:0; transition: opacity .8s var(--ease-out); }
       .art div.on { opacity:1; }
       .art ha-icon { position:absolute; inset:0; margin:auto; width:72px; height:72px; --mdc-icon-size: 72px; opacity:.4; }
+      /* v4.20 nothing playing: the Spotify logo instead of the last song's cover */
+      .art.logo ha-icon { width: 112px; height: 112px; --mdc-icon-size: 112px; opacity:1; color: var(--spotify, #1ed760); }
       .meta { flex:1; min-width:0; align-self:flex-end; margin-bottom: -4px; } /* v4.12.1: anchored to the art's bottom edge (Music widget / Lock Screen), not centred; -4 px = descender, so the last line sits on the art's edge */
       .t { font-size: 24px; font-weight: 700; letter-spacing:-.4px; line-height:1.15; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
       .ar { font-size: 19px; font-weight: 500; margin-top: 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -2272,6 +2274,7 @@ class PanelMediaCard extends PanelBase {
       .glass.cmp.flipped .art { width: 64px; height: 64px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
       .glass.cmp.flipped .art.paused { transform:none; }
       .glass.cmp.flipped .art ha-icon { width: 28px; height: 28px; --mdc-icon-size: 28px; }
+      .glass.cmp.flipped .art.logo ha-icon { width: 36px; height: 36px; --mdc-icon-size: 36px; }
       .glass.cmp.flipped .meta { flex:1; align-self:center; text-align:left; }
       .glass.cmp.flipped .t { font-size: 19px; }
       .glass.cmp.flipped .ar { font-size: 15px; margin-top: 2px; }
@@ -2373,7 +2376,7 @@ class PanelMediaCard extends PanelBase {
       .glass.rest .resume { display:flex; }
       .glass.rest .ib { display:none; }
       .art, .meta { transition: transform var(--dur-smooth) var(--spring-smooth), opacity .6s var(--ease-out); }
-      .glass.rest .art { opacity:.6; }
+      .glass.rest .art:not(.logo) { opacity:.6; }
       .glass.rest .meta { opacity:.75; }
       .glass.rest .vol > ha-icon, .glass.rest .vol .sld { visibility:hidden; }
     </style>
@@ -2556,7 +2559,8 @@ class PanelMediaCard extends PanelBase {
     for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
     this._paintModes(active); this._likeSync(a, active); this._lib(a, active);
     $(".route").classList.toggle("cta", !active && !rest);
-    const art = active ? a.entity_picture : rest ? L.art || null : null;
+    const art = active ? a.entity_picture || null : null; // v4.20: no cover with nothing playing (the Spotify logo shows instead of the last song's art)
+    { const lg = !art, ic = $(".art ha-icon"); $(".art").classList.toggle("logo", lg); const want = lg ? "mdi:spotify" : "mdi:music-note"; if (ic.getAttribute("icon") !== want) ic.setAttribute("icon", want); }
     if (art !== this._art) {
       this._art = art;
       const nxt = this._flip ? $(".a1") : $(".a2"), prv = this._flip ? $(".a2") : $(".a1");
