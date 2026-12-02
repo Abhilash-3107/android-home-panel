@@ -23,7 +23,7 @@ frontend:
   themes: !include_dir_merge_named themes
   extra_module_url:
     - /local/community/lovelace-card-mod/card-mod.js
-    - /local/panel/panel.js?v=4.11.0
+    - /local/panel/panel.js?v=4.12.0
 
 lovelace:
   dashboards:
