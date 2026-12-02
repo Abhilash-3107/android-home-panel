@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.1";
+const PANEL_VERSION = "4.20.3";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2122,11 +2122,13 @@ class PanelMediaCard extends PanelBase {
       }
     }
     // tabs: Up Next only with a session; the last choice is remembered (default Up Next while playing)
-    const avail = ["up", "rp", "pl"].filter((k) => k !== "up" || (sess && SPX.has("queue")));
-    let tab = this._tab || SP.mem().tab || "up"; if (!avail.includes(tab)) tab = avail[0];
+    // v4.20.2 resting (nothing playing): only Recent, no tab bar (Playlists need a Spotify session anyway)
+    const avail = this._rest ? ["rp"] : ["up", "rp", "pl"].filter((k) => k !== "up" || (sess && SPX.has("queue")));
+    let tab = this._rest ? "rp" : this._tab || SP.mem().tab || "up"; if (!avail.includes(tab)) tab = avail[0];
+    L.classList.toggle("single", avail.length < 2);
     this._tabs = avail; this._curTab = tab;
     if (L.dataset.tab !== tab) L.dataset.tab = tab;
-    const sg = this._root.querySelector(".lsg"); sg.style.setProperty("--n", avail.length); sg.style.setProperty("--i", avail.indexOf(tab));
+    const sg = this._root.querySelector(".lsg"); sg.classList.toggle("none", avail.length < 2); sg.style.setProperty("--n", avail.length); sg.style.setProperty("--i", avail.indexOf(tab));
     sg.querySelectorAll("[data-t]").forEach((b) => { b.classList.toggle("hide", !avail.includes(b.dataset.t)); b.classList.toggle("on", b.dataset.t === tab); b.setAttribute("aria-selected", String(b.dataset.t === tab)); });
     // Up Next (needs a session)
     const qk = active && sess && SPX.has("queue") ? a.media_content_id || "" : null;
@@ -2295,6 +2297,8 @@ class PanelMediaCard extends PanelBase {
       .lsg button { position:relative; z-index:1; font-size: 14px; font-weight: 600; text-align:center; border-radius: 9px; color: var(--muted); transition: color .2s var(--ease-out); }
       .lsg button.on { color: var(--card-fg, #fff); }
       .lsg button.hide { display:none; }
+      .glass.cmp.flipped .lsg.none { display:none; }
+      .lib.single .uh { display:block; margin: 10px 0 4px; font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; } /* one list, no tab bar: its own heading (Recently Played) */
       .lsg .sth { position:absolute; top:3px; bottom:3px; left:3px; width: calc((100% - 6px) / var(--n, 3)); border-radius: 9px; background: var(--card-fill-2, rgba(255,255,255,.2));
         box-shadow: 0 2px 6px rgba(0,0,0,.12); transform: translateX(calc(100% * var(--i, 0))); transition: transform var(--dur-snappy) var(--spring-snappy); }
       /* v4.17 resting back: no empty volume row or progress gap; Play On moves up beside the caption, Resume sits under the song */
