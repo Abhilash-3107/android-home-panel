@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.10.5";
+const PANEL_VERSION = "4.10.6";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1537,7 +1537,7 @@ const Island = {
 
 /* v4.10: volume HUD for the hardware volume keys (device/volume-key.sh -> HA kiosk_panel_volume_key -> input_number.panel_volume_target,
    then input_button.panel_volume_key is pressed once per step). iPadOS landscape style: a horizontal capsule at the top edge (the keys sit on
-   the top edge in this native-landscape orientation), fill from the left, rubber-band stretch past 0/100, gone 1.5 s after the last press.
+   the top edge, Vol Up left of Vol Down), fill from the right (Vol Down end) toward Vol Up, rubber-band stretch past 0/100, gone 1.5 s after the last press.
    Over everything, including the idle face. */
 const VolHUD = {
   el: null, root: null, t: null, v: null,
@@ -1548,16 +1548,16 @@ const VolHUD = {
     this.root = this.el.attachShadow({ mode: "open" });
     this.root.innerHTML = `<style>
       :host { position:fixed; top: 14px; left: 277px; z-index: 16; pointer-events:none; } /* v4.10.5: Vol Up to Vol Down. Owner tapped each key's centre: x 455 and 622 phys; plus half a key (~40 phys) each side = 277-441 CSS px */
-      .hud { position:relative; width: 164px; height: 44px; border-radius: 22px; overflow:hidden; transform-origin: 0 50%;
+      .hud { position:relative; width: 164px; height: 44px; border-radius: 22px; overflow:hidden; transform-origin: 100% 50%;
              background: rgba(44,44,48,.62); backdrop-filter: blur(30px) saturate(180%); -webkit-backdrop-filter: blur(30px) saturate(180%);
              box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), 0 12px 34px rgba(0,0,0,.3);
              opacity:0; transform: translateY(-58px) scale(.9); transition: transform .3s var(--ease-out, ease), opacity .2s ease; }
       :host(.on) .hud { opacity:1; transform:none; transition: transform var(--dur-bouncy, .5s) var(--spring-bouncy, cubic-bezier(.34,1.4,.64,1)), opacity .12s ease; }
       :host(.on) .hud.str { transform: scale(1.05, .96); transition: transform .12s ease-out; }
       :host(.on.nt) .hud { opacity:.55; }
-      .fl { position:absolute; inset:0; background:#fff; transform-origin: 0 50%; transform: scaleX(0);
+      .fl { position:absolute; inset:0; background:#fff; transform-origin: 100% 50%; transform: scaleX(0); /* v4.10.6: grows from the Vol Down end (right) toward Vol Up (left) */
             transition: transform .16s var(--ease-out, ease); }
-      ha-icon { position:absolute; left: 14px; top:0; bottom:0; margin:auto; height: 22px; --mdc-icon-size: 22px; color:#fff; transition: color .16s; }
+      ha-icon { position:absolute; right: 14px; top:0; bottom:0; margin:auto; height: 22px; --mdc-icon-size: 22px; color:#fff; transition: color .16s; }
       .hud.lit ha-icon { color: rgba(0,0,0,.72); }
       @media (prefers-reduced-motion: reduce) { .hud, :host(.on) .hud { transform:none; transition: opacity .2s ease; } .fl { transition:none; } }
       @media (prefers-reduced-transparency: reduce) { .hud { background:#2c2c30; backdrop-filter:none; -webkit-backdrop-filter:none; } }
