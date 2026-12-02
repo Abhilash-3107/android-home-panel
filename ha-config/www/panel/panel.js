@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.18.2";
+const PANEL_VERSION = "4.18.3";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1396,7 +1396,7 @@ const Sheet = {
     if (Math.abs(want - (this._h || 0)) < 1) return;
     this._h = want; sh.style.setProperty("--sh-h", `${want}px`);
   },
-  open(page, rect) {
+  open(page, rect, from) { // from = "top": drop down from above (v4.18.3, Settings) instead of zooming out of rect
     if (!Panel.hass) return;
     this.ensure();
     const $ = (s) => this.root.querySelector(s), sh = $(".sheet"), pages = $(".pages");
@@ -1404,7 +1404,7 @@ const Sheet = {
     pages.innerHTML = "";
     const pg = this._make(page);
     this.stack = [pg]; pages.appendChild(pg.node); this._chrome(); pg.sync(Panel.hass);
-    this.origin = rect || null; this._openAt = Date.now();
+    this.origin = rect || null; this._from = from || null; this._openAt = Date.now();
     // zoom out of the source element: start at its centre and roughly its width
     sh.classList.add("drag", "nh");
     this._toOrigin();
@@ -1418,6 +1418,7 @@ const Sheet = {
   _toOrigin(swipe) {
     const sh = this.root.querySelector(".sheet"), r = this.origin;
     if (swipe) { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", `${innerHeight}px`); sh.style.setProperty("--os", "1"); return; }
+    if (this._from === "top" && !REDUCED) { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", "-72px"); sh.style.setProperty("--os", ".97"); return; }
     if (r && !REDUCED) {
       sh.style.setProperty("--ox", `${r.left + r.width / 2 - innerWidth / 2}px`); sh.style.setProperty("--oy", `${r.top + r.height / 2 - innerHeight / 2}px`);
       sh.style.setProperty("--os", String(clamp(r.width / (this._w || 600), 0.25, 0.9)));
@@ -1789,7 +1790,7 @@ class PanelHeroCard extends PanelBase {
       <div class="wx${this._config.weather ? "" : " off"}"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
     </div>`;
     const $ = (s) => this._root.querySelector(s);
-    const settings = (r) => Sheet.open({ type: "settings", appearance: this._config.appearance, more: this._config.more }, r);
+    const settings = (r) => Sheet.open({ type: "settings", appearance: this._config.appearance, more: this._config.more }, r, "top"); // v4.18.3: drops down from the top
     // v4.9: ⋯ is HIG's More button: a pull-down menu with the quick actions, then Settings… (long-press on the clock still opens Settings directly)
     $(".opt").addEventListener("click", () => {
       haptic();
