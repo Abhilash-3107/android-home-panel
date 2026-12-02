@@ -492,10 +492,12 @@ The full audit (one finding + link per HIG page, prioritised issues, keep/move/r
 
 ---
 
-## 2026-12-02 — Phase 5.1: owner-approved proposals (panel v4.1.0) — **NOT YET DEPLOYED**
-The owner approved all four Phase 5 proposals. The code is written and passes `node --check`, but **it has not been deployed or verified**: the tablet went offline before the deploy (no ping, no adb, no HA at 11:29).
-It had been on battery since the owner unplugged it at 04:16, with the screen always on, so it has most likely drained and powered off. Per Phase 4d it doesn't boot by itself when power returns: **plug it in and press the side key**, then run `tools/deploy-config restart`.
-The tablet still runs v4.0.3.
+## 2026-12-02 — Phase 5.1: owner-approved proposals (panel v4.1.0) — deployed 12:05
+The owner approved all four Phase 5 proposals. They were written while the tablet looked "offline".
+**The real cause: its Wi-Fi IP changed from 192.168.1.112 to 192.168.1.109.** It was up the whole time (uptime 8 h 36 m) and never drained: it went down to 24 % on battery and was plugged in again at 12:04.
+The router's DHCP reservation evidently no longer matches the tablet's MAC (Android's per-network randomised MAC changed, `ip link` shows a different MAC).
+**Owner action:** update the reservation in the Deco app to the tablet's current MAC, or point the tools at .109 (`HA_URL=http://192.168.1.109:8123`, `PANEL_ADB_WIFI=192.168.1.109:5555`). This deploy used USB adb + `HA_URL=…109`.
+Note: `input_select.panel_appearance` was "Dark" after the gap (I had left it on Automatic at 04:35, so something set it in between). It's back on Automatic.
 
 ### Changes (in the repo)
 1. **Mini player when nothing is playing.** Triggers: idle, off, no device, or paused for more than `collapse_after` (600 s); `mini: false` turns it off.
@@ -510,10 +512,14 @@ The tablet still runs v4.0.3.
 
 Files: `www/panel/panel.js` (v4.1.0), `configuration.yaml` (`?v=4.1.0`), `dashboards/panel.yaml`, `DESIGN.md`, `.claude/skills/panel-apple-design/SKILL.md`.
 
-### To verify after deploy (screenshots `screens/v4.1-*`)
-- Idle Spotify → mini player + tall tiles (dark and light). Playing → full card. Watch the morph when playback starts.
-- Night idle face is red (before 06:00, or temporarily set `dim_from`/`dim_until` on `panel-ambient-card`, then restore). The daytime face is unchanged.
-- Clock digits at weight 250. Settings has no More row. Portrait in Chrome.
+### Verified on the real tablet (v4.1.0)
+- Spotify idle → **mini player + tall lamp tiles**: `screens/v4.1-main-mini-dark.png`, `v4.1-main-mini-light.png`. The clock at weight 250 keeps its rolling digits aligned.
+- Settings has no More row (the footer explains the red night face): `v4.1-settings-dark.png`.
+- Daytime idle face unchanged: `v4.1-idle-face-day.png`.
+- **Red night face:** previewed by temporarily setting `dim_from: 0` on `panel-ambient-card` (`tools/deploy-config reload`), then restored to 23 and reloaded (no diff left): `v4.1-idle-face-night-red.png`.
+- **Not verified on the device:** the full ↔ mini morph and the playing layout. Spotify stayed idle and I don't start playback. The playing layout is the v4.0.3 card (`v4-main-dark.png`) and is restored by resetting the grid's inline styles.
+  First check when music next plays: the card expands as soon as state = playing.
+- Observation (unchanged code, not fixed): the hourly strip showed moon glyphs at 5–7 pm while the sun was still up. met.no's hourly `clear-night` condition is used as-is.
 
 ### Undo
 `git revert` this commit (v4.0.3 = commit f77ae21; v3.2.1 = tag `panel-v3.2.1`), then `tools/deploy-config restart`.
