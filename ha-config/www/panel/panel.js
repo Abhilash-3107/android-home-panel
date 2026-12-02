@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.18.1";
+const PANEL_VERSION = "4.18.2";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1597,8 +1597,11 @@ const Menu = {
       .mn { position:absolute; width: 290px; box-sizing:border-box; padding: 6px 0; border-radius: 22px; overflow:hidden;
             background: var(--panel-sheet-bg, rgba(30,30,34,.74)); backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
             box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), 0 24px 70px rgba(0,0,0,.32);
-            opacity:0; transform: scale(.2); transform-origin: var(--ox, 100%) var(--oy, 0); transition: transform .22s var(--ease-out), opacity .18s var(--ease-out); }
-      :host(.on) .mn { opacity:1; transform:none; transition: transform var(--dur-sheet, .5s) var(--spring-sheet, cubic-bezier(.32,.72,0,1)), opacity .15s var(--ease-out); }
+            /* v4.18.2: drops straight down from under the button (a blind opening from its top edge + a short slide), not a scale from the corner */
+            opacity:0; transform: translateY(calc(-14px * var(--dir, 1))); clip-path: var(--c0, inset(0 0 100% 0 round 22px));
+            transition: transform .2s var(--ease-out), opacity .18s var(--ease-out) .04s, clip-path .2s var(--ease-out); }
+      :host(.on) .mn { opacity:1; transform:none; clip-path: inset(0 0 0 0 round 22px);
+            transition: transform var(--dur-sheet, .5s) var(--spring-sheet, cubic-bezier(.32,.72,0,1)), opacity .12s var(--ease-out), clip-path .34s cubic-bezier(.2,.8,.2,1); }
       .it { display:grid; grid-template-columns: 30px 1fr 28px; align-items:center; width:100%; min-height: 50px; padding: 0 18px 0 12px; box-sizing:border-box;
             font-size: 17px; font-weight: 500; text-align:left; color: inherit; background: transparent; border:0; -webkit-tap-highlight-color: transparent; }
       .it:active { background: var(--panel-sheet-fill, rgba(118,118,128,.24)); }
@@ -1606,7 +1609,7 @@ const Menu = {
       .it.on .ck { visibility:visible; }
       .it .ic { --mdc-icon-size: 22px; justify-self:end; opacity:.9; }
       .sep { height: 7px; background: var(--panel-sheet-sep, rgba(84,84,88,.35)); opacity:.5; margin: 6px 0; }
-      @media (prefers-reduced-motion: reduce) { .mn, :host(.on) .mn { transform:none; transition: opacity .2s ease; } }
+      @media (prefers-reduced-motion: reduce) { .mn, :host(.on) .mn { transform:none; clip-path:none; transition: opacity .2s ease; } }
       @media (prefers-reduced-transparency: reduce) { .mn { background: var(--panel-sheet-solid, #1c1c1e); backdrop-filter:none; -webkit-backdrop-filter:none; } }
     </style><div class="mn" role="menu"></div>`;
     this.el.addEventListener("pointerdown", (e) => { if (!e.composedPath().some((n) => n.classList?.contains("mn"))) { e.preventDefault(); this.close(); } });
@@ -1623,7 +1626,7 @@ const Menu = {
     const w = 290, left = clamp(rect.right - w, 12, innerWidth - w - 12);
     const h = mn.offsetHeight, up = rect.bottom + 10 + h > innerHeight - 12; // v4.12: grow upward from a low button
     mn.style.left = `${left}px`; mn.style.top = `${up ? Math.max(12, rect.top - 10 - h) : rect.bottom + 10}px`;
-    mn.style.setProperty("--ox", `${clamp(rect.left + rect.width / 2 - left, 0, w)}px`); mn.style.setProperty("--oy", up ? "100%" : "0");
+    mn.style.setProperty("--dir", up ? "-1" : "1"); mn.style.setProperty("--c0", up ? "inset(100% 0 0 0 round 22px)" : "inset(0 0 100% 0 round 22px)"); // opening upward: rises from its bottom edge
     this.el.classList.remove("on"); this.el.getBoundingClientRect();
     requestAnimationFrame(() => this.el.classList.add("on"));
   },
