@@ -609,3 +609,9 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **Verified:** harness (fake hass, both themes): media card 496 px tall playing and resting, tiles 279×136 in both; Resume calls `select_source` with the last device; Lights sheet tiles. Tablet: deployed, main page with real Spotify paused (screens/v4.7-main-paused-dark.png), two-ink split on the Lamp at 45 %.
 - **Not verified on the tablet:** the resting face and Resume against a cold Spotify (owner's music was in use), the light theme, drag on the clip-path fill frame times.
 - **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
+
+## Phase 10.1 — refresh Spotify at track end (v4.7.1) — 2026-12-02
+- **Why:** song changes showed up to 10 s late. HA polls Spotify's Web API (no push), via the 10 s `panel_spotify_fast_poll`; not hardware or Wi-Fi.
+- **What:** the media card's 1 s tick: when the estimated position reaches the track's duration while playing, `Media.refreshSoon` (update_entity at +1 s and +4 s). Once per track run (key = track id + start time, so a seek or a repeat re-arms it). ~2 extra API calls per song vs 360/h from the poll; owner declined faster polling (rate limits). Changes made on another device (skip/pause) still take up to 10 s.
+- **Verified:** harness: 3 s before the end → exactly 2 update_entity calls, none afterwards. Deployed; not seen on a real track change (Spotify was idle).
+- **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
