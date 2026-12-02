@@ -549,3 +549,10 @@ Files: `www/panel/panel.js` (v4.1.0), `configuration.yaml` (`?v=4.1.0`), `dashbo
 - **Bridge:** `panel-bridge.sh` now checks the backlight request every 1 s (builtin read) and applies a change at once → ~1 s from slider to screen (was up to 5 s). Previous copy kept as `/data/adb/ha/panel-bridge.sh.bak`.
 - **Verified on the tablet:** API set 30 % → applied in ~1 s (screen_brightness 77/255); drag 30→81 % → Manual, 207/255; Automatic switch → Schedule, adaptive mode back on. Screens: v4.2-settings-brightness-*.png.
 - **Undo:** `git revert <this commit>`, restore the bridge (`cp /data/adb/ha/panel-bridge.sh.bak /data/adb/ha/panel-bridge.sh`, kill + restart it as in Phase 4c) and `tools/deploy-config restart`.
+
+## Phase 6 — air quality (v4.3.1) — 2026-12-02
+- **Source:** WAQI integration, added by the owner in the HA UI with their own free token (aqicn.org/data-platform/token). Station **Borivali East MPCB** (CPCB data, hourly; HA polls every 5 min). ~6–7 km from home.
+- **India AQI:** WAQI reports pollutants as US EPA AQI sub-indices (pre-2024 breakpoints), not µg/m³. `custom_templates/aqi.jinja` converts sub-index → µg/m³ → CPCB National AQI; `packages/air.yaml` exposes `sensor.panel_pm2_5`, `sensor.panel_pm10` (µg/m³) and `sensor.panel_aqi` (India AQI; attributes category, dominant, pm25, pm10, us_aqi, station). Hidden (unavailable) if the station value hasn't changed for 4 h. Indicative: CPCB defines NAQI on 24 h averages, we use the latest hourly reading.
+  - Check: US 109 / PM10 sub-index 57 → PM2.5 38.7, PM10 67.1 µg/m³ → AQI 67 Satisfactory (PM10).
+- **UI:** main weather card: "● AQI 67 Satisfactory" under the temperature (colour = CPCB category). Weather sheet: Air Quality section (value, category, CPCB colour scale with marker, main pollutant, PM2.5/PM10 µg/m³, station) + attribution "Air: CPCB via WAQI". Dashboard: `aqi: sensor.panel_aqi` on the forecast card.
+- **Undo:** `git revert <this commit>` + `tools/deploy-config restart`; remove the WAQI integration in the HA UI if wanted.

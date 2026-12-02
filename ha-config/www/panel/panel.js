@@ -22,7 +22,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.2.0";
+const PANEL_VERSION = "4.3.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -79,6 +79,10 @@ const WX = {
 const COND = { "clear-night": "Clear", cloudy: "Cloudy", exceptional: "Alert", fog: "Fog", hail: "Hail", lightning: "Thunderstorms",
   "lightning-rainy": "Thunderstorms", partlycloudy: "Partly Cloudy", pouring: "Heavy Rain", rainy: "Rain", snowy: "Snow",
   "snowy-rainy": "Sleet", sunny: "Sunny", windy: "Windy", "windy-variant": "Windy" };
+/* India National AQI (CPCB) categories: sensor.panel_aqi (packages/air.yaml) */
+const AQI_CATS = [[50, "Good", "#34c759"], [100, "Satisfactory", "#a3d65c"], [200, "Moderate", "#ffd60a"], [300, "Poor", "#ff9f0a"], [400, "Very Poor", "#ff453a"], [500, "Severe", "#b0263a"]];
+const aqiCat = (v) => { const i = AQI_CATS.findIndex((c) => v <= c[0]); return i < 0 ? 5 : i; };
+const aqiOf = (hass, ent) => { const st = ent && hass.states[ent]; if (!st || st.state === "" || isNaN(+st.state)) return null; const v = Math.round(+st.state), i = aqiCat(v); return { v, i, name: AQI_CATS[i][1], col: AQI_CATS[i][2], a: st.attributes }; };
 const wxIcon = (c, night) => (night && c === "partlycloudy" ? ["mdi:weather-night-partly-cloudy", wxc("moon")] : night && c === "sunny" ? WX["clear-night"] : WX[c] || WX.cloudy);
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const uvLabel = (u) => (u == null ? "" : u < 3 ? "Low" : u < 6 ? "Moderate" : u < 8 ? "High" : u < 11 ? "Very High" : "Extreme");
@@ -468,6 +472,12 @@ const SHEET_CSS = `
   .tile .s { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); margin-top: 2px; }
   .sk { background: var(--sh-fill); border-radius: 8px; }
   .attr { font-size: 12px; color: var(--sh-fg-3); text-align:center; margin-top: 18px; }
+  .aqh { display:flex; align-items:baseline; gap: 12px; } .aqv { font-size: 34px; font-weight: 600; letter-spacing: -.8px; } .aqk { font-size: 20px; font-weight: 600; }
+  .aqbar { position:relative; height: 6px; border-radius: 3px; margin: 12px 0 14px;
+           background: linear-gradient(90deg, #34c759, #a3d65c 25%, #ffd60a 42%, #ff9f0a 58%, #ff453a 75%, #b0263a); }
+  .aqbar i { position:absolute; top:50%; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2.5px var(--sh-group), 0 1px 4px rgba(0,0,0,.3);
+             transform: translate(-50%, -50%); transition: left var(--dur-smooth) var(--spring-smooth); }
+  .aqs { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); line-height: 1.45; }
   @media (prefers-reduced-transparency: reduce) { .sheet { background: var(--panel-sheet-solid, #1c1c1e); backdrop-filter:none; -webkit-backdrop-filter:none; } }
   @media (prefers-reduced-motion: reduce) {
     .sheet { transform: none !important; transition: opacity .25s ease; }
@@ -615,6 +625,7 @@ const Pages = {
     el.innerHTML = `<div class="wnow"><div class="tp"></div><div class="cd"></div><div class="hl"></div></div>
       <div class="sec">Hourly Forecast</div><div class="wcard" style="padding:14px 0"><div class="hscroll">${'<div class="hc"><div class="sk" style="width:40px;height:96px"></div></div>'.repeat(8)}</div></div>
       <div class="sec dsec">Daily Forecast</div><div class="wcard days">${'<div class="dr"><div class="sk" style="height:14px;grid-column:1/-1"></div></div>'.repeat(5)}</div>
+      ${p.aqi ? `<div class="aqw"><div class="sec">Air Quality</div><div class="wcard"><div class="aqh"><span class="aqv"></span><span class="aqk"></span></div><div class="aqbar"><i></i></div><div class="aqs"></div></div></div>` : ""}
       <div class="sec">Conditions</div><div class="tiles"></div>
       <div class="attr"></div>`;
     const $ = (s) => el.querySelector(s);
@@ -638,7 +649,7 @@ const Pages = {
     let sync0 = () => {}; // cached forecasts call back synchronously, before pg exists
     const u1 = subscribeForecast(Panel.hass, p.weather, "hourly", (d) => { hourly = d; paint(); });
     const u2 = subscribeForecast(Panel.hass, p.weather, "daily", (d) => { daily = d; paint(); sync0(); });
-    const pg = { title: p.location || "Weather", h: 752, el, destroy() { u1(); u2(); }, sync(hass) {
+    const pg = { title: p.location || "Weather", h: p.aqi ? 940 : 752, el, destroy() { u1(); u2(); }, sync(hass) {
       const ws = hass.states[p.weather]; if (!ws) return;
       const a = ws.attributes, t = daily?.[0];
       $(".tp").textContent = `${r0(a.temperature)}°`;
@@ -653,7 +664,14 @@ const Pages = {
       ];
       const s = JSON.stringify(tiles);
       if (s !== pg._s) { pg._s = s; $(".tiles").innerHTML = tiles.map(([ic, k, v, sub]) => `<div class="tile"><div class="k"><ha-icon icon="${ic}"></ha-icon>${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(sub)}</div></div>`).join(""); }
-      const at = (a.attribution || "").replace(/^Weather forecast from /, "Data: ").replace(/, delivered by .*$/, "");
+      if (p.aqi) { // India AQI: value, category, position on the CPCB scale (6 equal bands), main pollutant, PM in µg/m³, station
+        const q = aqiOf(hass, p.aqi), w = $(".aqw"); w.style.display = q ? "" : "none";
+        if (q) { const lo = q.i ? AQI_CATS[q.i - 1][0] : 0, f = (q.i + clamp((q.v - lo) / (AQI_CATS[q.i][0] - lo), 0, 1)) / 6;
+          $(".aqv").textContent = q.v; $(".aqk").textContent = q.name; $(".aqk").style.color = q.col; $(".aqbar i").style.left = `${f * 100}%`;
+          const pm = (k) => (isNaN(+q.a[k]) ? null : Math.round(+q.a[k]));
+          $(".aqs").textContent = `${q.a.dominant || "PM2.5"} is the main pollutant now. PM2.5 ${pm("pm25") ?? "–"} µg/m³ · PM10 ${pm("pm10") ?? "–"} µg/m³. India AQI from the ${q.a.station || "nearest"} station, updated hourly.`; }
+      }
+      const at = (a.attribution || "").replace(/^Weather forecast from /, "Data: ").replace(/, delivered by .*$/, "") + (p.aqi && aqiOf(hass, p.aqi) ? " · Air: CPCB via WAQI" : "");
       if ($(".attr").textContent !== at) $(".attr").textContent = at;
     } };
     sync0 = () => pg.sync(Panel.hass);
@@ -1058,6 +1076,8 @@ class PanelForecastCard extends PanelBase {
       .rt ha-icon { --mdc-icon-size: 28px; margin-bottom: 4px; display:block; }
       .cd { font-size: 17px; font-weight: 600; }
       .hl { font-size: 17px; font-weight: 500; }
+      .aq { font-size: 15px; font-weight: 600; margin-top: 6px; display:flex; align-items:center; gap: 7px; white-space:nowrap; }
+      .aq:empty { display:none; } .aq i { width: 9px; height: 9px; border-radius: 50%; flex-shrink:0; }
       .hours { display:flex; justify-content:space-between; padding: 12px 0 12px; border-bottom: 1px solid var(--glass-line, rgba(255,255,255,.16)); }
       .hcol { display:flex; flex-direction:column; align-items:center; gap: 3px; min-width: 50px; }
       .hcl { font-size: 15px; font-weight: 600; }
@@ -1077,12 +1097,12 @@ class PanelForecastCard extends PanelBase {
       .glass.press:active, .glass.press.down { transform: scale(.98); }
     </style>
     <div class="glass press" role="button" tabindex="0" aria-label="Weather details">
-      <div class="now"><div><div class="loc"></div><div class="tp"><span class="sk" style="display:inline-block;width:86px;height:40px"></span></div></div>
+      <div class="now"><div><div class="loc"></div><div class="tp"><span class="sk" style="display:inline-block;width:86px;height:40px"></span></div><div class="aq"></div></div>
         <div class="rt"><ha-icon></ha-icon><div class="cd"></div><div class="hl muted"></div></div></div>
       <div class="hours">${'<div class="hcol"><div class="sk" style="width:40px;height:92px"></div></div>'.repeat(nh)}</div>
       <div class="days">${'<div class="d"><div class="sk" style="height:12px;grid-column:1/-1"></div></div>'.repeat(nd)}</div></div>`;
     const w = this._config.weather, g = this._root.querySelector(".glass");
-    bindPress(g, { onTap: (r) => { haptic(); Sheet.open({ type: "weather", weather: w, location: this._config.location, hour24: this._config.hour24 }, r); } });
+    bindPress(g, { onTap: (r) => { haptic(); Sheet.open({ type: "weather", weather: w, location: this._config.location, hour24: this._config.hour24, aqi: this._config.aqi }, r); } });
     this._u1 = subscribeForecast(this._hass, w, "hourly", (d) => { this._hourly = d; this._paint(); });
     this._u2 = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._paint(); this._update(); });
   }
@@ -1098,6 +1118,8 @@ class PanelForecastCard extends PanelBase {
     $(".cd").textContent = COND[ws.state] || ws.state;
     const t = this._daily?.[0];
     $(".hl").textContent = t ? `H:${r0(t.temperature)}°  L:${r0(t.templow)}°` : "";
+    const q = aqiOf(this._hass, this._config.aqi), sig = q ? `${q.v}|${q.i}` : "";
+    if (sig !== this._aqs) { this._aqs = sig; $(".aq").innerHTML = q ? `<i style="background:${q.col}"></i>AQI ${q.v}<span class="muted">${q.name}</span>` : ""; }
   }
   _paint() {
     if (!this._root?.querySelector(".hours")) return;
