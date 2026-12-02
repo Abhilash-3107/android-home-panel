@@ -11,7 +11,7 @@
 # Backlight schedule (edit the variables below): 06:00 auto | 21:30 evening % | 23:00 night %.
 # Low Power (Phase 4d, packages/battery.yaml): while binary_sensor.panel_low_power is on (on battery,
 # <= 20 %), the *scheduled* level is capped at low_power_pct (auto -> low_power_pct). A manual
-# override (Auto/Bright/Dim in the panel's Settings) is respected as-is. Restored when power returns.
+# brightness (Settings slider = Manual) is respected as-is. Restored when power returns.
 # Automations also run at HA start, so the files are correct again after every reboot.
 
 input_select:
@@ -19,11 +19,18 @@ input_select:
     name: Panel backlight
     icon: mdi:brightness-6
     options:
-      - Schedule
-      - Auto
-      - Bright
-      - Dim
-    initial: Schedule   # a manual override lasts until the next HA restart
+      - Schedule   # Settings → Brightness → Automatic on
+      - Manual     # the Settings brightness slider (input_number.panel_backlight_pct)
+    initial: Schedule   # Manual lasts until the next scheduled change (06:00 / 21:30 / 23:00) or HA restart
+
+input_number:
+  panel_backlight_pct:
+    name: Panel brightness
+    icon: mdi:brightness-percent
+    min: 3
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
 
 input_boolean:
   panel_kiosk_lock:
@@ -56,6 +63,8 @@ automation:
       - trigger: state
         entity_id: input_select.panel_backlight_override
       - trigger: state
+        entity_id: input_number.panel_backlight_pct
+      - trigger: state
         entity_id: binary_sensor.panel_low_power
         to: ["on", "off"]
       # hourly safety net (cheap: the bridge ignores unchanged values)
@@ -64,7 +73,6 @@ automation:
     variables:
       evening_pct: 35
       night_pct: 6
-      bright_pct: 80
       low_power_pct: 35
       now_t: "{{ now().strftime('%H:%M') }}"
       scheduled: >-
@@ -75,9 +83,7 @@ automation:
       low_power: "{{ is_state('binary_sensor.panel_low_power', 'on') }}"
       level: >-
         {% set s = scheduled | trim %}
-        {% if override == 'Auto' %}auto
-        {% elif override == 'Bright' %}{{ bright_pct }}
-        {% elif override == 'Dim' %}{{ night_pct }}
+        {% if override == 'Manual' %}{{ states('input_number.panel_backlight_pct') | int(50) }}
         {% elif low_power and s == 'auto' %}{{ low_power_pct }}
         {% elif low_power %}{{ [s | int(low_power_pct), low_power_pct] | min }}
         {% else %}{{ s }}{% endif %}
@@ -86,6 +92,25 @@ automation:
         data:
           key: backlight
           value: "{{ level | trim }}"
+
+  # Manual brightness (the Settings slider) lasts until the next scheduled change, so the screen still
+  # dims at night even if someone turned it up in the evening (like Night Shift resuming on schedule).
+  - id: kiosk_panel_backlight_resume_schedule
+    alias: "Kiosk: manual brightness ends at the next scheduled change"
+    mode: single
+    triggers:
+      - trigger: time
+        at: ["06:00:00", "21:30:00", "23:00:00"]
+    conditions:
+      - condition: state
+        entity_id: input_select.panel_backlight_override
+        state: Manual
+    actions:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.panel_backlight_override
+        data:
+          option: Schedule
 
   - id: kiosk_panel_lock
     alias: "Kiosk: panel kiosk lock"
