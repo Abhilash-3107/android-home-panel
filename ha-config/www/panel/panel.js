@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.8.7";
+const PANEL_VERSION = "4.9.2";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -954,7 +954,7 @@ const Pages = {
       <div class="foot">Automatic adjusts to the room by day and dims the screen in the evening and at night. Moving the slider turns it off until the next change.</div>` : ""}
       <div class="sec">Idle Screen</div>${seg("idle", IDLE.map((x) => x[1]))}
       <div class="group" style="margin-top:12px">
-        <div class="row"><span class="lbl">Dim at Night</span><button class="sw2" aria-label="Dim at night"></button></div>
+        <div class="row"><span class="lbl">Dim at Night</span><button class="sw2 ndim" aria-label="Dim at night"></button></div>
         <button class="row btn" data-a="preview"><span class="lbl">Show Idle Screen Now</span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>
       </div>
       <div class="foot">The idle screen appears when the panel hasn't been touched. Dim at Night turns it a dim red from ${nightWindow()}, like StandBy at night.</div>
@@ -985,7 +985,7 @@ const Pages = {
     }
     const paintIdle = () => el.querySelector(".idle").style.setProperty("--i", Math.max(0, IDLE.findIndex((x) => x[0] === Prefs.get("idle"))));
     el.querySelectorAll(".idle button").forEach((b) => b.addEventListener("click", () => { haptic(); Prefs.set("idle", IDLE[+b.dataset.i][0]); paintIdle(); }));
-    const sw = el.querySelector(".sw2");
+    const sw = el.querySelector(".sw2.ndim"); // not the first .sw2: that is Brightness → Automatic (bug until v4.9.0: it painted/toggled the wrong switch)
     const paintSw = () => sw.classList.toggle("on", !!Prefs.get("nightDim"));
     sw.addEventListener("click", () => { haptic(); Prefs.set("nightDim", !Prefs.get("nightDim")); paintSw(); });
     el.querySelector("[data-a=preview]").addEventListener("click", () => { Sheet.close(); setTimeout(() => Ambient.show(true), 350); });
@@ -1447,6 +1447,57 @@ const Alert = {
 };
 
 /* Charging confirmation: a Dynamic Island-style black capsule that springs open at the top centre, holds ~3 s, and closes. */
+/* ---------- More menu (v4.9): the ⋯ beside the date is a pull-down menu, as HIG's More button (ellipsis.circle) ----------
+   Items: Show Idle Screen Now, Dim at Night (✓), Auto-Brightness (✓, only with the backlight helpers), then Settings… .
+   iOS menu anatomy: material panel anchored under the button, grows from its corner; checkmark leading, icon trailing; tap outside closes. */
+const Menu = {
+  el: null, root: null,
+  get isOpen() { return !!this.el?.classList.contains("on"); },
+  ensure() {
+    if (this.el) return;
+    this.el = document.createElement("panel-menu-host");
+    document.body.appendChild(this.el);
+    this.root = this.el.attachShadow({ mode: "open" });
+    this.root.innerHTML = `<style>
+      :host { position:fixed; inset:0; z-index: 13; pointer-events:none; visibility:hidden; transition: visibility 0s .25s;
+              font-family: var(--panel-font, Inter, system-ui, sans-serif); -webkit-font-smoothing: antialiased; color: var(--panel-sheet-fg, #fff); }
+      :host(.on) { pointer-events:auto; visibility:visible; transition:none; }
+      ${BASE}
+      .mn { position:absolute; width: 290px; box-sizing:border-box; padding: 6px 0; border-radius: 22px; overflow:hidden;
+            background: var(--panel-sheet-bg, rgba(30,30,34,.74)); backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
+            box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), 0 24px 70px rgba(0,0,0,.32);
+            opacity:0; transform: scale(.2); transform-origin: var(--ox, 100%) 0; transition: transform .22s var(--ease-out), opacity .18s var(--ease-out); }
+      :host(.on) .mn { opacity:1; transform:none; transition: transform var(--dur-sheet, .5s) var(--spring-sheet, cubic-bezier(.32,.72,0,1)), opacity .15s var(--ease-out); }
+      .it { display:grid; grid-template-columns: 30px 1fr 28px; align-items:center; width:100%; min-height: 50px; padding: 0 18px 0 12px; box-sizing:border-box;
+            font-size: 17px; font-weight: 500; text-align:left; color: inherit; background: transparent; border:0; -webkit-tap-highlight-color: transparent; }
+      .it:active { background: var(--panel-sheet-fill, rgba(118,118,128,.24)); }
+      .it .ck { visibility:hidden; --mdc-icon-size: 20px; }
+      .it.on .ck { visibility:visible; }
+      .it .ic { --mdc-icon-size: 22px; justify-self:end; opacity:.9; }
+      .sep { height: 7px; background: var(--panel-sheet-sep, rgba(84,84,88,.35)); opacity:.5; margin: 6px 0; }
+      @media (prefers-reduced-motion: reduce) { .mn, :host(.on) .mn { transform:none; transition: opacity .2s ease; } }
+      @media (prefers-reduced-transparency: reduce) { .mn { background: var(--panel-sheet-solid, #1c1c1e); backdrop-filter:none; -webkit-backdrop-filter:none; } }
+    </style><div class="mn" role="menu"></div>`;
+    this.el.addEventListener("pointerdown", (e) => { if (!e.composedPath().some((n) => n.classList?.contains("mn"))) { e.preventDefault(); this.close(); } });
+  },
+  /* items: [{ label, icon, on (bool|undefined = not a toggle), run }] or "sep" */
+  open(rect, items) {
+    this.ensure();
+    const mn = this.root.querySelector(".mn");
+    mn.innerHTML = items.map((it, i) => it === "sep" ? `<div class="sep" role="separator"></div>` :
+      `<button class="it${it.on ? " on" : ""}" data-i="${i}" role="${it.on === undefined ? "menuitem" : "menuitemcheckbox"}"${it.on === undefined ? "" : ` aria-checked="${!!it.on}"`}>
+        <ha-icon class="ck" icon="mdi:check"></ha-icon><span>${it.label}</span><ha-icon class="ic" icon="${it.icon}"></ha-icon></button>`).join("");
+    mn.querySelectorAll(".it").forEach((b) => b.addEventListener("click", () => { haptic(); const it = items[+b.dataset.i]; this.close(); setTimeout(() => it.run(rect), 120); }));
+    // anchored under the button, right edges aligned (the button sits at the right of its row); kept on screen
+    const w = 290, left = clamp(rect.right - w, 12, innerWidth - w - 12);
+    mn.style.left = `${left}px`; mn.style.top = `${rect.bottom + 10}px`;
+    mn.style.setProperty("--ox", `${clamp(rect.left + rect.width / 2 - left, 0, w)}px`);
+    this.el.classList.remove("on"); this.el.getBoundingClientRect();
+    requestAnimationFrame(() => this.el.classList.add("on"));
+  },
+  close() { this.el?.classList.remove("on"); },
+};
+
 const Island = {
   el: null, root: null, t: null,
   ensure() {
@@ -1542,13 +1593,26 @@ class PanelHeroCard extends PanelBase {
     </style>
     <div class="wrap">
       <div class="top"><div class="date"></div><div class="rt"><div class="bst" aria-hidden="true">${battGlyph()}</div>
-        <button class="opt press" aria-label="Settings"><ha-icon icon="mdi:dots-horizontal"></ha-icon></button></div></div>
+        <button class="opt press" aria-label="More" aria-haspopup="menu"><ha-icon icon="mdi:dots-horizontal"></ha-icon></button></div></div>
       <div class="time" role="timer"><span class="hh"></span><span class="colon">:</span><span class="mm"></span></div>
       <div class="wx${this._config.weather ? "" : " off"}"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
     </div>`;
     const $ = (s) => this._root.querySelector(s);
     const settings = (r) => Sheet.open({ type: "settings", appearance: this._config.appearance, more: this._config.more }, r);
-    $(".opt").addEventListener("click", () => { haptic(); settings($(".opt").getBoundingClientRect()); });
+    // v4.9: ⋯ is HIG's More button: a pull-down menu with the quick actions, then Settings… (long-press on the clock still opens Settings directly)
+    $(".opt").addEventListener("click", () => {
+      haptic();
+      const h = this._hass, bl = "input_select.panel_backlight_override", hasBL = !!(h?.states[bl] && h?.states["input_number.panel_backlight_pct"]);
+      Menu.open($(".opt").getBoundingClientRect(), [
+        { label: "Show Idle Screen Now", icon: "mdi:clock-outline", run: () => Ambient.show(true) },
+        "sep",
+        { label: "Dim at Night", icon: "mdi:weather-night", on: !!Prefs.get("nightDim"), run: () => Prefs.set("nightDim", !Prefs.get("nightDim")) },
+        ...(hasBL ? [{ label: "Auto-Brightness", icon: "mdi:brightness-auto", on: h.states[bl].state !== "Manual",
+          run: () => h.callService("input_select", "select_option", { entity_id: bl, option: h.states[bl].state === "Manual" ? "Schedule" : "Manual" }) }] : []),
+        "sep",
+        { label: "Settings", icon: "mdi:cog-outline", run: settings },
+      ]);
+    });
     bindPress($(".time"), { onLong: settings, longMs: 600 });
     const w = this._config.weather;
     if (w) this._ud = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._update(); });
@@ -2059,8 +2123,9 @@ const Ambient = {
   },
   period() { const H = new Date().getHours(); return H >= 22 || H < 5 ? "night" : H < 10 ? "morning" : H < 17 ? "day" : "evening"; },
   show(force) {
-    if (this.shown || !this.el || ((Sheet.isOpen || Alert.isOpen) && !force)) { this.kick(); return; }
-    this.shown = true; this.paint();
+    // v4.9.1: "shown" without the .on class (a paint that threw, or a hide cut short) must not block the next show
+    if ((this.shown && this.el?.classList.contains("on")) || !this.el || ((Sheet.isOpen || Alert.isOpen || Menu.isOpen) && !force)) { this.kick(); return; }
+    this.shown = true; try { this.paint(); } catch (e) { console.warn("panel: idle face paint", e); }
     this.el.classList.remove("leaving"); requestAnimationFrame(() => this.el.classList.add("on"));
   },
   hide(now) {
@@ -2112,7 +2177,7 @@ class PanelAmbientCard extends HTMLElement {
 
 for (const [n, c] of [["panel-hero-card", PanelHeroCard], ["panel-forecast-card", PanelForecastCard], ["panel-lights-card", PanelLightsCard],
   ["panel-media-card", PanelMediaCard], ["panel-ambient-card", PanelAmbientCard]]) customElements.get(n) || customElements.define(n, c);
-window.__panel = { Sheet, Ambient, Prefs, Veil, Battery, Alert, Island, Media, SP, npTint, version: PANEL_VERSION };
+window.__panel = { Sheet, Menu, Ambient, Prefs, Veil, Battery, Alert, Island, Media, SP, npTint, version: PANEL_VERSION };
 window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "panel-hero-card", name: "Panel: clock & weather" }, { type: "panel-forecast-card", name: "Panel: forecast" },
