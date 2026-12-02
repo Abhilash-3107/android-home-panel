@@ -5,17 +5,20 @@
 """Send one or more Home Assistant WebSocket commands and print the JSON results.
 
 usage: uv run tools/ha_ws.py '{"type":"marketplace/info"}' ['{"type":...}' ...]
-Reads the token from ../.ha_token. HA_URL env overrides the default ws URL.
+Reads the token from ../.ha_token. HA_WS env overrides the ws URL (default: the tablet's current IP via tools/panel-ip).
 """
 import asyncio
 import json
 import os
 import pathlib
+import subprocess
 import sys
 
 import websockets
 
-URL = os.environ.get("HA_WS", "ws://192.168.1.112:8123/api/websocket")
+URL = os.environ.get("HA_WS") or "ws://%s:8123/api/websocket" % subprocess.run(
+    [pathlib.Path(__file__).parent / "panel-ip"], capture_output=True, text=True, check=True
+).stdout.strip()
 TOKEN = (pathlib.Path(__file__).parent.parent / ".ha_token").read_text().strip()
 
 
