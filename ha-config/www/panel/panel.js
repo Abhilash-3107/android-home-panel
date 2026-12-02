@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.18.3";
+const PANEL_VERSION = "4.19.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2102,14 +2102,29 @@ class PanelMediaCard extends PanelBase {
       this._libOn = true;
       if (!L._wired) {
         L._wired = true; L.addEventListener("click", (e) => this._libTap(e));
-        this._root.querySelector(".lsg").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (!b || b.dataset.t === this._tab) return;
-          haptic(); this._tab = b.dataset.t; const m = SP.mem(); m.tab = this._tab; SP.save(m); L.scrollTop = 0; this._update(); });
+        this._root.querySelector(".lsg").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (b) this._setTab(b.dataset.t); });
+        // v4.19 swipe left / right on the list = next / previous tab. Horizontal only (the list keeps vertical scrolling: touch-action pan-y);
+        // a swipe never counts as a tap on a row.
+        let sw = null;
+        L.addEventListener("pointerdown", (e) => { sw = { x: e.clientX, y: e.clientY, t: e.timeStamp }; });
+        L.addEventListener("pointermove", (e) => {
+          if (!sw || sw.done) return;
+          const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+          if (Math.abs(dy) > 24 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; } // a vertical scroll
+          if (Math.abs(dx) > 48 && Math.abs(dx) > 1.6 * Math.abs(dy)) {
+            sw.done = true; this._swipeAt = Date.now();
+            const av = this._tabs || [], i = av.indexOf(this._curTab), n = av[i + (dx < 0 ? 1 : -1)];
+            if (n) this._setTab(n); else this._nudge(dx < 0 ? -1 : 1); // past the last tab: a small rubber-band
+          }
+        });
+        const end = () => { sw = null; }; L.addEventListener("pointerup", end); L.addEventListener("pointercancel", end);
         this._root.querySelector(".rte").addEventListener("click", (e) => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, e.currentTarget.getBoundingClientRect()); });
       }
     }
     // tabs: Up Next only with a session; the last choice is remembered (default Up Next while playing)
     const avail = ["up", "rp", "pl"].filter((k) => k !== "up" || (sess && SPX.has("queue")));
     let tab = this._tab || SP.mem().tab || "up"; if (!avail.includes(tab)) tab = avail[0];
+    this._tabs = avail; this._curTab = tab;
     if (L.dataset.tab !== tab) L.dataset.tab = tab;
     const sg = this._root.querySelector(".lsg"); sg.style.setProperty("--n", avail.length); sg.style.setProperty("--i", avail.indexOf(tab));
     sg.querySelectorAll("[data-t]").forEach((b) => { b.classList.toggle("hide", !avail.includes(b.dataset.t)); b.classList.toggle("on", b.dataset.t === tab); b.setAttribute("aria-selected", String(b.dataset.t === tab)); });
@@ -2133,8 +2148,18 @@ class PanelMediaCard extends PanelBase {
       : shown && !shown.length ? { up: "Nothing up next.", rp: "Nothing played recently.", pl: "No playlists to show." }[tab] : "";
     if (n.textContent !== msg && !this._noteT) n.textContent = msg;
   }
+  /* v4.19 switch tab (segment tap or swipe): the new list slides in from the side it lies on */
+  _setTab(t) {
+    const L = this._root.querySelector(".lib"), av = this._tabs || [], from = av.indexOf(this._curTab), to = av.indexOf(t);
+    if (!L || t === this._curTab || to < 0) return;
+    haptic(); this._tab = t; const m = SP.mem(); m.tab = t; SP.save(m); L.scrollTop = 0; this._update();
+    if (!REDUCED) L.animate([{ transform: `translateX(${to > from ? 44 : -44}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 280, easing: "cubic-bezier(.2,.8,.2,1)" });
+    else L.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
+  }
+  _nudge(d) { if (REDUCED) return; this._root.querySelector(".lib").animate([{ transform: "none" }, { transform: `translateX(${d * 14}px)` }, { transform: "none" }], { duration: 300, easing: "cubic-bezier(.3,.7,.3,1)" }); }
   _libNote(msg) { const n = this._root.querySelector(".lnote"); n.textContent = msg; clearTimeout(this._noteT); this._noteT = setTimeout(() => { this._noteT = null; n.textContent = ""; this._update(); }, 3500); }
   async _libTap(e) {
+    if (Date.now() - (this._swipeAt || 0) < 450) return; // the click that ends a swipe
     const ent = this._config.entity, qa = e.target.closest(".qa"), row = e.target.closest(".ur"); if (!row) return;
     const it = row.parentElement._items?.[+row.dataset.i]; if (!it) return;
     if (qa) { // Add to Up Next
