@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.13.1";
+const PANEL_VERSION = "4.13.2";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1982,11 +1982,11 @@ class PanelMediaCard extends PanelBase {
     br.classList.toggle("act", rp !== "off"); br.classList.toggle("off", !(active && feat(this._st, MPF.REPEAT_SET)));
     const ri = rp === "one" ? "mdi:repeat-once" : "mdi:repeat"; if (br.firstElementChild.getAttribute("icon") !== ri) br.firstElementChild.setAttribute("icon", ri);
     br.setAttribute("aria-label", rp === "one" ? "Repeat one" : rp === "all" ? "Repeat all" : "Repeat off");
-    const z = $(".slp"); z.classList.toggle("on", !!SLEEP.label(this._hass)); z.classList.toggle("hide", !SLEEP.has(this._hass));
+    const z = $(".slp"); z.classList.toggle("lit", !!SLEEP.label(this._hass)); z.classList.toggle("hide", !SLEEP.has(this._hass));
   }
   _paintLike() {
     const b = this._root.querySelector(".lk"), on = this._liked === true;
-    b.classList.toggle("hide", !this._likeId); b.classList.toggle("on", on); b.classList.toggle("wait", !!this._likeId && this._liked == null);
+    b.classList.toggle("hide", !this._likeId); b.classList.toggle("lit", on); b.classList.toggle("wait", !!this._likeId && this._liked == null);
     b.setAttribute("aria-pressed", String(on)); b.setAttribute("aria-label", on ? "Remove from Liked Songs" : "Add to Liked Songs");
     b.firstElementChild.setAttribute("icon", on ? "mdi:heart" : "mdi:heart-outline");
   }
@@ -2074,7 +2074,7 @@ class PanelMediaCard extends PanelBase {
       .cbb { width: var(--btn-s); height: var(--btn-s); margin: -12px 0; border-radius: 22px; display:flex; align-items:center; justify-content:center; color: var(--card-fg-2); }
       .cbb ha-icon { --mdc-icon-size: 24px; color: inherit; transition: transform var(--dur-bouncy) var(--spring-bouncy); }
       .cbb:active { background: var(--card-fill-2, rgba(255,255,255,.12)); }
-      .cbb.on { color: var(--card-fg, #fff); }
+      .cbb.lit { color: var(--card-fg, #fff); } /* not ".on": .cap .on is the device label, hidden in full mode */
       .cbb.hide { visibility:hidden; }
       .cbb.wait { opacity:.4; }
       .lk.pop ha-icon { animation: lkpop var(--dur-bouncy) var(--spring-bouncy); }
