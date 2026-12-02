@@ -721,3 +721,4 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **Not yet exercised:** the 30 s fade + pause + volume restore, shuffle/repeat taps, Add to Up Next and Like against live playback (all would have changed the owner's music).
 - **Test side effect, restored:** the wake tap for the first screenshot (1700,1150) landed on the Tubelight tile and switched it off at 01:39:50; turned back on at 01:40 (3000 K, brightness 115).
 - **Undo:** `git revert <this commit>`, `tools/deploy-config restart`; on the tablet remove `packages/sleep.yaml` if the revert doesn't.
+- **2026-12-03 follow-up:** the owner completed the Spotify re-link; the token now has `user-library-modify`. Verified: `set_saved` true then false on an unliked track ("Superstar"), status followed both times, library left as it was. Kiosk relaunched so the page drops its cached "can't save".
