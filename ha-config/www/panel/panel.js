@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.8.0";
+const PANEL_VERSION = "4.8.2";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -588,8 +588,10 @@ const Media = {
   /* HA only learns of a change on its next poll (10 s fast poll in packages/panel.yaml): ask for a fresh state at +1 s and +4 s */
   refreshSoon(entity) { [1000, 4000].forEach((ms) => setTimeout(() => Promise.resolve(Panel.hass?.callService("homeassistant", "update_entity", { entity_id: entity }, undefined, false)).catch(() => {}), ms)); },
   /* play/pause with an optimistic glyph held for 12 s (like the volume lock) unless the state agrees sooner */
-  toggle(entity, playing) { this.opt = { entity, playing: !playing, until: Date.now() + 12000 }; this.refreshSoon(entity); return this.call(entity, "media_play_pause").catch((e) => { this.opt = null; console.warn("panel: media", e); }); },
+  // v4.8.2: the Now Playing card uses this too (glyph, Paused headline, art scale and progress flip on the tap, not 1-2 s later when HA hears back)
+  toggle(entity, playing, onFail) { this.opt = { entity, playing: !playing, at: Date.now(), until: Date.now() + 12000 }; this.refreshSoon(entity); return this.call(entity, "media_play_pause").catch((e) => { this.opt = null; console.warn("panel: media", e); onFail?.(e); }); },
   isPlaying(st) { const o = this.opt; if (o && Date.now() < o.until) { if ((st?.state === "playing") === o.playing) this.opt = null; else return o.playing; } return st?.state === "playing"; },
+  pending() { const o = this.opt; return o && Date.now() < o.until ? o : null; }, // an optimistic play/pause HA has not confirmed yet
 };
 const MPF = { PLAY_MEDIA: 512, BROWSE_MEDIA: 131072 }; // MediaPlayerEntityFeature bits. The Spotify entity only reports them while a device has a session (idle = SELECT_SOURCE only)
 const feat = (st, bit) => !!((st?.attributes?.supported_features || 0) & bit);
@@ -1690,7 +1692,7 @@ class PanelLightsCard extends PanelBase {
    v4.6: art 272 px, album line, background tinted from the art (npTint), seekable progress bar (drag only), shared slider anatomy,
    a list button next to the route button opens the Spotify sheet. */
 class PanelMediaCard extends PanelBase {
-  _onConnect() { clearInterval(this._t); this._t = setInterval(() => this._progress(), 1000); }
+  _onConnect() { clearInterval(this._t); this._t = setInterval(() => { const o = Media.pending(); if (o !== this._opt) { this._opt = o; this._update(); } else this._progress(); }, 1000); } // repaint when an optimistic play/pause starts (idle face) or lapses
   _onDisconnect() { clearInterval(this._t); }
   // notifyOnError=false: Spotify rejections (e.g. 403 "Restriction violated") are handled here instead of HA's raw error toast.
   _svc(s, d = {}, onFail, quiet) {
@@ -1796,7 +1798,7 @@ class PanelMediaCard extends PanelBase {
     </div>`;
     const $ = (s) => this._root.querySelector(s);
     this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () =>
-      ({ play: () => this._svc("media_play_pause"), prev: () => this._prev(), next: () => this._svc("media_next_track") })[b.dataset.a]()));
+      ({ play: () => { haptic(); const fail = () => { this._update(); this._flash("Spotify couldn’t do that right now"); }; Media.toggle(this._config.entity, Media.isPlaying(this._st), fail); this._update(); }, prev: () => this._prev(), next: () => this._svc("media_next_track") })[b.dataset.a]()));
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
     const lib = (r) => Sheet.open({ type: "spotify", entity: this._config.entity }, r);
     $(".lst").addEventListener("click", () => { haptic(); lib($(".lst").getBoundingClientRect()); });
@@ -1843,8 +1845,14 @@ class PanelMediaCard extends PanelBase {
   _saveLast() { const m = SP.mem(); m.last = this._last; SP.save(m); }
   _pos(a) {
     if (a.media_position == null) return null;
-    const now = Date.now(), playing = this._st?.state === "playing", dur = a.media_duration, h = this._hold, upd = a.media_position_updated_at ? new Date(a.media_position_updated_at).getTime() : 0;
-    let p = a.media_position; if (playing && upd) p += (now - upd) / 1000;
+    const now = Date.now(), playing = Media.isPlaying(this._st), dur = a.media_duration, h = this._hold, upd = a.media_position_updated_at ? new Date(a.media_position_updated_at).getTime() : 0;
+    // optimistic play/pause not yet confirmed by HA: freeze the bar at the tap (pause) or run it from the tap (play)
+    const o = Media.pending(), haPlaying = this._st?.state === "playing";
+    let p = a.media_position;
+    if (o && o.playing !== haPlaying) {
+      if (o.playing) p += (now - o.at) / 1000;            // tapped play: HA's paused position, running since the tap
+      else if (upd) p += (o.at - upd) / 1000;              // tapped pause: where HA's playing position was at the tap
+    } else if (playing && upd) p += (now - upd) / 1000;
     p = Math.min(p, dur || p);
     if (h) { // a seek was just sent: show where it landed until HA reports a position newer than the seek (or 12 s pass), so the bar never snaps back
       if (now > h.until || upd > h.at + 800) this._hold = null;
@@ -1898,7 +1906,7 @@ class PanelMediaCard extends PanelBase {
     if (raw && raw.state !== "unavailable") this._good = { st: raw, t: Date.now() };
     const held = raw?.state === "unavailable" && this._good && Date.now() - this._good.t < 120000;
     const st = (this._st = held ? this._good.st : raw), a = st?.attributes || {}, $ = (s) => this._root.querySelector(s);
-    const playing = st?.state === "playing", active = st && !["off", "idle", "unavailable", "standby"].includes(st.state);
+    const playing = Media.isPlaying(st), active = st && !["off", "idle", "unavailable", "standby"].includes(st.state); // optimistic after a tap (Media.toggle)
     // remember the last track (art as a small JPEG: HA's art proxy stops serving it once the session ends) for the resting face
     if (active && a.media_title) {
       const id = a.media_content_id || a.media_title;
