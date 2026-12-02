@@ -31,8 +31,21 @@ input_number:
     max: 100
     step: 1
     unit_of_measurement: "%"
+  # Volume keys (v4.10): the Spotify volume the keys are heading for. Spotify's state lags (10 s poll + API delay),
+  # so a run of presses counts from this, not from the media player. The panel's HUD shows it.
+  panel_volume_target:
+    name: Panel volume-key target
+    icon: mdi:volume-high
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
 
 input_button:
+  # Pressed once per volume-key step (after panel_volume_target is set); the panel shows the volume HUD on each press.
+  panel_volume_key:
+    name: Panel volume key
+    icon: mdi:volume-source
   # Pressed by the root power-key watcher (device/power-key.sh) via the webhook below; the panel UI
   # shows the idle face whenever this button's state (last-pressed timestamp) changes.
   panel_screensaver:
@@ -132,6 +145,78 @@ automation:
       - action: input_button.press
         target:
           entity_id: input_button.panel_screensaver
+
+  # Volume keys (v4.10, device/volume-key.sh): one webhook per step, {"dir": "up"|"down"}. Only while Spotify has a
+  # session (the entity reports volume_level). The first press of a run refreshes Spotify's state first, so it starts
+  # from the real volume (it may have changed on the Mac); later presses within 4 s count from the target.
+  - id: kiosk_panel_volume_key
+    alias: "Kiosk: volume keys -> Spotify volume"
+    mode: queued
+    max: 40
+    triggers:
+      - trigger: webhook
+        webhook_id: panel-volume-key
+        allowed_methods: [POST]
+        local_only: true
+    variables:
+      mp: media_player.spotify
+      step: 5
+      dir: "{{ (trigger.json or {}).get('dir', '') }}"
+      in_run: "{% set l = as_datetime(states('input_button.panel_volume_key')) %}{{ l is not none and (now() - l).total_seconds() < 4 }}"
+    conditions:
+      - "{{ dir in ['up', 'down'] }}"
+    actions:
+      - if: "{{ not in_run }}"
+        then:
+          - action: homeassistant.update_entity
+            target:
+              entity_id: "{{ mp }}"
+            continue_on_error: true
+      - variables:
+          cur: "{{ state_attr(mp, 'volume_level') }}"
+      - condition: "{{ cur is not none }}"
+      - variables:
+          base: "{{ states('input_number.panel_volume_target') | int(0) if in_run else (cur * 100) | round(0) | int }}"
+          target: "{{ [0, [100, base + (step if dir == 'up' else -step)] | min] | max }}"
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.panel_volume_target
+        data:
+          value: "{{ target }}"
+      - action: input_button.press
+        target:
+          entity_id: input_button.panel_volume_key
+
+  # Sends the target to Spotify, at most every 0.3 s (a held key steps every 0.18 s), always ending on the latest value.
+  - id: kiosk_panel_volume_sync
+    alias: "Kiosk: volume-key target -> Spotify"
+    mode: queued
+    max: 2
+    max_exceeded: silent
+    # triggered by the per-step button, not the target: a step can land on the value the target already holds
+    # (e.g. left from an earlier run) and then the number's state wouldn't change
+    triggers:
+      - trigger: state
+        entity_id: input_button.panel_volume_key
+    variables:
+      mp: media_player.spotify
+    actions:
+      - repeat:
+          sequence:
+            - action: media_player.volume_set
+              target:
+                entity_id: "{{ mp }}"
+              data:
+                volume_level: "{{ states('input_number.panel_volume_target') | int(0) / 100 }}"
+              continue_on_error: true
+            - delay: 0.3
+          # done once no step has come in since it was sent (i.e. for the whole 0.3 s)
+          until: "{% set l = as_datetime(states('input_button.panel_volume_key')) %}{{ l is none or (now() - l).total_seconds() >= 0.3 }}"
+      - delay: 1
+      - action: homeassistant.update_entity
+        target:
+          entity_id: "{{ mp }}"
+        continue_on_error: true
 
   - id: kiosk_panel_lock
     alias: "Kiosk: panel kiosk lock"

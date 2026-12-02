@@ -1,6 +1,6 @@
 id=panel-powerkey
 name=Panel power key
-version=1
-versionCode=1
+version=2
+versionCode=2
 author=tablet-panel
-description=Maps the power key (scan 116) to F12+WAKE so /data/adb/ha/power-key.sh handles it (single = screensaver, double = off, hold = power menu). Remove to restore stock.
+description=Maps power (116) to F12+WAKE and volume down/up (114/115) to F10/F11, so /data/adb/ha/power-key.sh and volume-key.sh handle them (volume keys = Spotify volume). Remove to restore stock.
