@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.13.2";
+const PANEL_VERSION = "4.14.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1919,7 +1919,7 @@ class PanelLightsCard extends PanelBase {
       .hd ha-icon { --mdc-icon-size: 26px; opacity: .6; margin-top: 1px; }
       .hd .s { font-size: 17px; font-weight: 500; margin-left: 8px; }
       .grid { flex: 0 0 auto; display:grid; grid-template-columns: repeat(${Math.min(L.length, this._config.columns || 2)}, 1fr); gap: 27px; } /* v4.8.6: = the visible column gutter (grid-gap 18 + layout-card card margins ~ 27 px), so the tile split matches the page rhythm */
-      .lamp { height: var(--tile-h, 136px); } /* v4.7: fixed size, never stretched (Home tiles); 136 = the 190 px lights row minus the header */
+      .lamp { height: var(--tile-h, 104px); } /* v4.7: fixed size, never stretched (Home tiles). v4.14: 136 -> 104 (the lights row 190 -> 158) so Now Playing can stack the song under the art */
     </style>
     <div class="wrap"><button class="hd press" aria-label="Lights and scenes"><span class="t">Lights</span><ha-icon icon="mdi:chevron-right"></ha-icon><span class="s muted"></span></button>
       <div class="grid"></div></div>`;
@@ -2058,9 +2058,13 @@ class PanelMediaCard extends PanelBase {
       .glass.cmp { transition: transform var(--dur-snappy) var(--spring-snappy); -webkit-tap-highlight-color: transparent; }
       .glass.cmp.squeeze { transform: scale(.96); }
       .glass.cmp .vol, .glass.cmp .sm, .glass.cmp .cb { display:none; }
-      .glass.cmp .prog { pointer-events:none; margin-top: 24px; }
-      .glass.cmp .art { width: 316px; height: 316px; } /* the volume row moved into the full player: the art takes the height back */
-      .glass.cmp .t { font-size: 23px; }
+      .glass.cmp .prog { pointer-events:none; margin-top: 16px; }
+      /* v4.14 compact: the art (272, the pre-v4.13 size) centred, the song under it on one line each (Lock Screen / Music on iPhone) */
+      .glass.cmp .top { flex-direction:column; align-items:center; gap: 14px; margin-top: 14px; }
+      .glass.cmp .meta { flex:none; align-self:stretch; text-align:center; margin-bottom: 0; }
+      .glass.cmp .t { font-size: 22px; -webkit-line-clamp: 1; word-break: break-all; }
+      .glass.cmp .ar { font-size: 17px; margin-top: 3px; }
+      .glass.cmp .al { display:none; }
       .glass.full .cap .on, .glass.full .lst, .glass.full .route { display:none; }
       .glass.full .art { width: 300px; height: 300px; }
       .glass.full .ctl { display:grid; grid-template-columns: var(--btn-s) minmax(0, 1fr) var(--btn-s); align-items:center; }

@@ -15,7 +15,7 @@ views:
         layout_type: custom:grid-layout
         layout:
           grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr)
-          grid-template-rows: 286px minmax(0, 1fr) 190px
+          grid-template-rows: 286px minmax(0, 1fr) 158px
           grid-template-areas: |
             "hero     media"
             "forecast media"
@@ -26,7 +26,7 @@ views:
           mediaquery:
             "(max-width: 900px)":
               grid-template-columns: 1fr
-              grid-template-rows: 286px 544px 190px 448px
+              grid-template-rows: 286px 576px 158px 448px
               grid-template-areas: |
                 "hero"
                 "media"
