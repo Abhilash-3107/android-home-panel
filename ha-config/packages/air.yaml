@@ -1,0 +1,57 @@
+# Air quality for the panel (2026-12-02). Source: WAQI integration (owner added the token in the HA UI),
+# station Borivali East MPCB (CPCB data). WAQI reports pollutants as US AQI sub-indices; the panel shows
+# India's National AQI (CPCB), computed in custom_templates/aqi.jinja from PM2.5 and PM10.
+# To change station: re-add WAQI in the UI, then replace the source entity ids below (search "borivali").
+# The value is hidden (unavailable) when the source is unavailable or hasn't changed for 4 h (stale station).
+
+template:
+  - sensor:
+      - name: Panel PM2.5
+        unique_id: panel_air_pm25
+        device_class: pm25
+        state_class: measurement
+        unit_of_measurement: "µg/m³"
+        availability: "{{ has_value('sensor.borivali_east_mpcb_mumbai_india_pm2_5') }}"
+        state: >-
+          {% from 'aqi.jinja' import us_to_ugm3 %}
+          {{ us_to_ugm3('pm25', states('sensor.borivali_east_mpcb_mumbai_india_pm2_5')) }}
+
+      - name: Panel PM10
+        unique_id: panel_air_pm10
+        device_class: pm10
+        state_class: measurement
+        unit_of_measurement: "µg/m³"
+        availability: "{{ has_value('sensor.borivali_east_mpcb_mumbai_india_pm10') }}"
+        state: >-
+          {% from 'aqi.jinja' import us_to_ugm3 %}
+          {{ us_to_ugm3('pm10', states('sensor.borivali_east_mpcb_mumbai_india_pm10')) }}
+
+      - name: Panel AQI
+        unique_id: panel_air_naqi
+        icon: mdi:air-filter
+        state_class: measurement
+        availability: >-
+          {% set s = 'sensor.borivali_east_mpcb_mumbai_india_air_quality_index' %}
+          {{ has_value(s) and (has_value('sensor.panel_pm2_5') or has_value('sensor.panel_pm10'))
+             and (now() - states[s].last_changed) < timedelta(hours=4) }}
+        state: >-
+          {% from 'aqi.jinja' import naqi %}
+          {% set a = naqi('pm25', states('sensor.panel_pm2_5')) | int(0) if has_value('sensor.panel_pm2_5') else 0 %}
+          {% set b = naqi('pm10', states('sensor.panel_pm10')) | int(0) if has_value('sensor.panel_pm10') else 0 %}
+          {{ [a, b] | max }}
+        attributes:
+          category: >-
+            {% from 'aqi.jinja' import naqi, naqi_category %}
+            {% set a = naqi('pm25', states('sensor.panel_pm2_5')) | int(0) if has_value('sensor.panel_pm2_5') else 0 %}
+            {% set b = naqi('pm10', states('sensor.panel_pm10')) | int(0) if has_value('sensor.panel_pm10') else 0 %}
+            {{ naqi_category([a, b] | max) }}
+          dominant: >-
+            {% from 'aqi.jinja' import naqi %}
+            {% set a = naqi('pm25', states('sensor.panel_pm2_5')) | int(0) if has_value('sensor.panel_pm2_5') else 0 %}
+            {% set b = naqi('pm10', states('sensor.panel_pm10')) | int(0) if has_value('sensor.panel_pm10') else 0 %}
+            {{ 'PM2.5' if a >= b else 'PM10' }}
+          pm25: "{{ states('sensor.panel_pm2_5') }}"
+          pm10: "{{ states('sensor.panel_pm10') }}"
+          us_aqi: "{{ states('sensor.borivali_east_mpcb_mumbai_india_air_quality_index') }}"
+          station: Borivali East
+          scale: India NAQI (CPCB)

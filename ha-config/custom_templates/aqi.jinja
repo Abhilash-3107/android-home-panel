@@ -1,0 +1,37 @@
+{#- Air quality helpers for packages/air.yaml.
+    WAQI gives each pollutant as a US EPA AQI sub-index (pre-2024 breakpoints), not a concentration.
+    us_to_ugm3() turns a sub-index back into µg/m³; naqi() applies India's CPCB National AQI scale.
+    Note: CPCB defines NAQI on 24 h averages; we use the station's latest hourly reading, so treat it as indicative. -#}
+
+{%- macro _interp(x, table) -%}
+{%- set ns = namespace(out=none) -%}
+{%- for r in table -%}
+{%- if ns.out is none and x <= r[1] -%}
+{%- set ns.out = r[2] if x < r[0] else r[2] + (x - r[0]) * (r[3] - r[2]) / (r[1] - r[0]) -%}
+{%- endif -%}
+{%- endfor -%}
+{{- ns.out if ns.out is not none else table[-1][3] -}}
+{%- endmacro -%}
+
+{#- [aqi_lo, aqi_hi, conc_lo, conc_hi] -#}
+{%- macro us_to_ugm3(pollutant, aqi) -%}
+{%- set t = {
+  'pm25': [[0,50,0,12.0],[51,100,12.1,35.4],[101,150,35.5,55.4],[151,200,55.5,150.4],[201,300,150.5,250.4],[301,400,250.5,350.4],[401,500,350.5,500.4]],
+  'pm10': [[0,50,0,54],[51,100,55,154],[101,150,155,254],[151,200,255,354],[201,300,355,424],[301,400,425,504],[401,500,505,604]]
+}[pollutant] -%}
+{{- _interp(aqi | float(0), t) | float | round(1) -}}
+{%- endmacro -%}
+
+{#- [conc_lo, conc_hi, index_lo, index_hi] (CPCB) -#}
+{%- macro naqi(pollutant, ugm3) -%}
+{%- set t = {
+  'pm25': [[0,30,0,50],[30,60,50,100],[60,90,100,200],[90,120,200,300],[120,250,300,400],[250,380,400,500]],
+  'pm10': [[0,50,0,50],[50,100,50,100],[100,250,100,200],[250,350,200,300],[350,430,300,400],[430,510,400,500]]
+}[pollutant] -%}
+{{- _interp(ugm3 | float(0), t) | float | round(0) | int -}}
+{%- endmacro -%}
+
+{%- macro naqi_category(i) -%}
+{%- set i = i | int(0) -%}
+{{- 'Good' if i <= 50 else 'Satisfactory' if i <= 100 else 'Moderate' if i <= 200 else 'Poor' if i <= 300 else 'Very Poor' if i <= 400 else 'Severe' -}}
+{%- endmacro -%}
