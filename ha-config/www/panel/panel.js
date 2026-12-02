@@ -3,7 +3,7 @@
  *
  *  custom:panel-hero-card      date + clock (rolling digits) on the wallpaper; ⋯ / long-press clock = Settings sheet
  *  custom:panel-forecast-card  weather widget: now (location, temp, glyph, AQI slot) + Today and the next 2 days with a "now" dot; tap = Weather sheet (hourly, 10 days)
- *  v4.12: Now Playing pared back to Apple Music: trio + volume + plain glyphs (library, route, ⋯); Like / Shuffle / Repeat / Sleep Timer in the ⋯ pull-down.
+ *  v4.13: compact Now Playing on the main page; tap = full player sheet (player + library). v4.12: Now Playing pared back to Apple Music: trio + volume + plain glyphs (library, route, ⋯); Like / Shuffle / Repeat / Sleep Timer in the ⋯ pull-down.
  *  v4.11: Spotify — shuffle/repeat on the card, Like (Liked Songs), real Up Next + Add to Up Next (custom_components/panel_spotify), Sleep Timer (packages/sleep.yaml).
  *  v4.6: Now Playing — art-tinted card (artColor), seekable 4 px progress bar, shared slider anatomy (thin/medium/fat), Spotify sheet (playlists via browse_media),
  *        idle-face play/pause badge. See docs/research/media.md.
@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.12.1";
+const PANEL_VERSION = "4.13.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -670,12 +670,12 @@ const SHEET_CSS = `
   .dim { position:absolute; inset:0; background: rgba(0,0,0,.35); opacity:0; transition: opacity .35s var(--ease-out); }
   :host(.open) { pointer-events:auto; }
   :host(.open) .dim { opacity:1; }
-  .sheet { position:absolute; left:50%; top:50%; width: 600px; height: var(--sh-h, 600px); max-height: calc(100vh - 48px); max-width: calc(100vw - 32px);
+  .sheet { position:absolute; left:50%; top:50%; width: var(--sh-w, 600px); height: var(--sh-h, 600px); max-height: calc(100vh - 48px); max-width: calc(100vw - 32px);
            translate: -50% -50%; box-sizing:border-box; border-radius: 34px; overflow:hidden; display:flex; flex-direction:column;
            background: var(--sh-bg); backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
            box-shadow: inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 30px 80px rgba(0,0,0,.35);
            opacity:0; transform: translate(var(--ox,0px), var(--oy,0px)) scale(var(--os,.9));
-           transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out), height var(--dur-smooth) var(--spring-smooth); will-change: transform; }
+           transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out), height var(--dur-smooth) var(--spring-smooth), width var(--dur-smooth) var(--spring-smooth); will-change: transform; }
   :host(.open) .sheet { opacity:1; transform: translate(0, var(--dy, 0px)) scale(1); }
   .sheet.drag { transition: none; }
   .sheet.nh { transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out); } /* no height animation while the sheet is zooming in */
@@ -779,6 +779,11 @@ const SHEET_CSS = `
   .sub:empty { visibility:hidden; }
   /* Spotify sheet (v4.6) */
   .spr { min-height: 64px; gap: 14px; }
+  /* v4.13 Now Playing sheet: player left, library right (the library column scrolls on its own) */
+  .np { display:grid; grid-template-columns: 580px minmax(0, 1fr); gap: 24px; height: min(640px, calc(100vh - 160px)); }
+  .npl { min-height:0; } .npl panel-media-card { height:100%; }
+  .npr { min-height:0; overflow-y:auto; overscroll-behavior: contain; scrollbar-width:none; padding-bottom: 8px; }
+  .npr::-webkit-scrollbar { display:none; }
   .spr .th { position:relative; width: 48px; height: 48px; border-radius: 10px; background: var(--sh-fill-2); overflow:hidden; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
   .spr .th ha-icon { --mdc-icon-size: 24px; color: var(--sh-fg-2); }
   .spr .th img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; transition: opacity .3s var(--ease-out); }
@@ -1204,7 +1209,7 @@ const Pages = {
         if (/^spotify:track:/.test(it.id) && Panel.hass.services.panel_spotify?.play_in_album) await Panel.hass.callService("panel_spotify", "play_in_album", { track: it.id }, undefined, false);
         else await Panel.hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: it.id, media_content_type: it.type }, undefined, false);
         SP.remember(it, /playlist|album/.test(it.type)); Media.refreshSoon(ent);
-        if (alive) Sheet.close();
+        if (alive && !p.stay) Sheet.close();
       } catch (e) { console.warn("panel: spotify play", e); if (alive) note("Open Spotify on a device, then try again."); }
       finally { busy = false; row?.classList.remove("busy"); }
     };
@@ -1246,6 +1251,17 @@ const Pages = {
       derive(hass);
       if (tab === 2) loadQueue();
     } };
+  },
+
+  /* v4.13 Now Playing: the full player (a second PanelMediaCard in "full" mode: seek, shuffle/repeat, Like, Sleep Timer, volume) beside the library
+     (the Spotify page: Play On, Playlists / Recently Played / Up Next). Opened by tapping the compact card, zooming out of it. */
+  nowplaying(p) {
+    const el = document.createElement("div"); el.className = "np";
+    const card = document.createElement("panel-media-card"); card.setConfig({ entity: p.entity, mode: "full" });
+    const lib = Pages.spotify({ entity: p.entity, stay: true });
+    const l = document.createElement("div"), r = document.createElement("div"); l.className = "npl"; r.className = "npr";
+    l.appendChild(card); r.appendChild(lib.el); el.append(l, r);
+    return { title: "", wide: 1180, el, destroy() { lib.destroy?.(); }, sync(h) { card.hass = h; lib.sync(h); } };
   },
 
   /* v4.11 Sleep Timer (Podcasts / Clock "When Timer Ends: Stop Playing"): N minutes fades out and pauses; End of Track pauses as the song ends */
@@ -1348,6 +1364,7 @@ const Sheet = {
   _chrome() {
     const $ = (s) => this.root.querySelector(s), top = this.stack[this.stack.length - 1];
     $(".ttl").textContent = top.title;
+    this._w = top.wide || 600; $(".sheet").style.setProperty("--sh-w", `${this._w}px`);
     const deep = this.stack.length > 1;
     $(".lead ha-icon").setAttribute("icon", deep ? "mdi:chevron-left" : "mdi:close");
     $(".lead").setAttribute("aria-label", deep ? "Back" : "Close");
@@ -1386,7 +1403,7 @@ const Sheet = {
     if (swipe) { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", `${innerHeight}px`); sh.style.setProperty("--os", "1"); return; }
     if (r && !REDUCED) {
       sh.style.setProperty("--ox", `${r.left + r.width / 2 - innerWidth / 2}px`); sh.style.setProperty("--oy", `${r.top + r.height / 2 - innerHeight / 2}px`);
-      sh.style.setProperty("--os", String(clamp(r.width / 600, 0.25, 0.9)));
+      sh.style.setProperty("--os", String(clamp(r.width / (this._w || 600), 0.25, 0.9)));
     } else { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", "24px"); sh.style.setProperty("--os", ".94"); }
   },
   push(page) {
@@ -1958,38 +1975,39 @@ class PanelMediaCard extends PanelBase {
     const svc = k === "shuffle" ? ["shuffle_set", { shuffle: v }] : ["repeat_set", { repeat: v }];
     this._svc(svc[0], svc[1], () => { delete this._mo[k]; this._update(); this._flash("Spotify couldn’t do that right now"); });
   }
-  /* v4.12 ⋯ pull-down (HIG Menus: an ellipsis button only opens a menu). Groups: Like | Shuffle, Repeat, Repeat One | Sleep Timer */
-  _menu() {
-    haptic();
-    const st = this._st, h = this._hass, sh = this._modeVal("shuffle"), rp = this._modeVal("repeat"), items = [];
-    if (this._likeId && this._liked != null) items.push({ label: this._liked ? "Remove from Liked Songs" : "Add to Liked Songs", icon: this._liked ? "mdi:heart" : "mdi:heart-outline", run: () => this._like() }, "sep");
-    if (feat(st, MPF.SHUFFLE_SET)) items.push({ label: "Shuffle", icon: "mdi:shuffle-variant", on: sh, run: () => this._mode("shuffle", !sh) });
-    if (feat(st, MPF.REPEAT_SET)) items.push({ label: "Repeat", icon: "mdi:repeat", on: rp === "all", run: () => this._mode("repeat", rp === "all" ? "off" : "all") },
-      { label: "Repeat One", icon: "mdi:repeat-once", on: rp === "one", run: () => this._mode("repeat", rp === "one" ? "off" : "one") });
-    if (SLEEP.has(h)) { if (items.length && items[items.length - 1] !== "sep") items.push("sep");
-      items.push({ label: SLEEP.label(h) ? `Sleep Timer: ${SLEEP.label(h)}` : "Sleep Timer", icon: "mdi:power-sleep", run: (r) => Sheet.open({ type: "sleep", entity: this._config.entity }, r) }); }
-    if (items[items.length - 1] === "sep") items.pop();
-    if (!items.length) return;
-    Menu.open(this._root.querySelector(".more").getBoundingClientRect(), items);
+  _paintModes(active) {
+    if (!this._full) return;
+    const $ = (s) => this._root.querySelector(s), sh = this._modeVal("shuffle"), rp = this._modeVal("repeat"), bs = $("[data-a=shuffle]"), br = $("[data-a=repeat]");
+    bs.classList.toggle("act", sh); bs.setAttribute("aria-pressed", String(sh)); bs.classList.toggle("off", !(active && feat(this._st, MPF.SHUFFLE_SET)));
+    br.classList.toggle("act", rp !== "off"); br.classList.toggle("off", !(active && feat(this._st, MPF.REPEAT_SET)));
+    const ri = rp === "one" ? "mdi:repeat-once" : "mdi:repeat"; if (br.firstElementChild.getAttribute("icon") !== ri) br.firstElementChild.setAttribute("icon", ri);
+    br.setAttribute("aria-label", rp === "one" ? "Repeat one" : rp === "all" ? "Repeat all" : "Repeat off");
+    const z = $(".slp"); z.classList.toggle("on", !!SLEEP.label(this._hass)); z.classList.toggle("hide", !SLEEP.has(this._hass));
+  }
+  _paintLike() {
+    const b = this._root.querySelector(".lk"), on = this._liked === true;
+    b.classList.toggle("hide", !this._likeId); b.classList.toggle("on", on); b.classList.toggle("wait", !!this._likeId && this._liked == null);
+    b.setAttribute("aria-pressed", String(on)); b.setAttribute("aria-label", on ? "Remove from Liked Songs" : "Add to Liked Songs");
+    b.firstElementChild.setAttribute("icon", on ? "mdi:heart" : "mdi:heart-outline");
   }
   /* v4.11 Like (Liked Songs): status from panel_spotify.library_status per song (cached); saving needs user-library-modify, which HA's Spotify link doesn't grant until re-linked */
   _likeSync(a, active) {
-    const id = active && SPX.has("library_status") && /^spotify:(track|episode):/.test(a.media_content_id || "") ? a.media_content_id : null;
+    const id = this._full && active && SPX.has("library_status") && /^spotify:(track|episode):/.test(a.media_content_id || "") ? a.media_content_id : null;
     if (id === this._likeId) return;
-    this._likeId = id; this._liked = id && SPX.liked.has(id) ? SPX.liked.get(id) : null;
+    this._likeId = id; this._liked = id && SPX.liked.has(id) ? SPX.liked.get(id) : null; this._paintLike();
     if (!id || this._liked != null) return;
-    SPX.ask("library_status", { uri: id }).then((r) => { SPX.canSave = !!r.can_save; SPX.liked.set(id, !!r.saved); if (this._likeId === id) this._liked = !!r.saved; })
+    SPX.ask("library_status", { uri: id }).then((r) => { SPX.canSave = !!r.can_save; SPX.liked.set(id, !!r.saved); if (this._likeId === id) { this._liked = !!r.saved; this._paintLike(); } })
       .catch((e) => console.warn("panel: liked status", e));
   }
   _like() {
     const id = this._likeId; if (!id || this._liked == null) return; haptic();
     if (SPX.canSave === false) { this._flash("Re-link Spotify in Home Assistant to use Like"); return; }
-    const want = !this._liked;
-    this._liked = want; SPX.liked.set(id, want);
-    Island.note(want ? "mdi:heart" : "mdi:heart-off-outline", want ? "Added to Liked Songs" : "Removed from Liked Songs");
+    const want = !this._liked, b = this._root.querySelector(".lk");
+    this._liked = want; SPX.liked.set(id, want); this._paintLike();
+    if (want && !REDUCED) { b.classList.remove("pop"); void b.offsetWidth; b.classList.add("pop"); }
     SPX.call("set_saved", { uri: id, saved: want }).catch((e) => {
       console.warn("panel: like", e); SPX.liked.set(id, !want);
-      if (this._likeId === id) this._liked = !want;
+      if (this._likeId === id) { this._liked = !want; this._paintLike(); }
       if (/needs_library_access/.test(e?.message || "")) { SPX.canSave = false; this._flash("Re-link Spotify in Home Assistant to use Like"); } else this._flash("Spotify couldn’t do that right now");
     });
   }
@@ -2033,8 +2051,34 @@ class PanelMediaCard extends PanelBase {
       .prog .sld.drag .fl { transition: none; }
       .times { display:flex; justify-content:space-between; font-size: 13px; font-weight: 600; margin-top: 4px; transition: color .2s var(--ease-out); }
       .prog:has(.drag) .times { color: var(--card-fg, #fff); font-weight: 700; }
-      /* v4.12: transport is the trio only; Like, Shuffle, Repeat and Sleep Timer live in the ⋯ pull-down (Apple Music's Now Playing) */
-      .ctl { flex:1; display:flex; align-items:center; justify-content:center; gap: 40px; }
+      .ctl { flex:1; display:flex; align-items:center; justify-content:center; }
+      .ctl .mid { display:flex; align-items:center; justify-content:center; gap: 40px; min-width:0; }
+      /* v4.13 two modes. Compact (main page): art, song, a display-only progress line and the trio; a tap anywhere else squeezes the card
+         (press feedback) and the full player zooms out of it. Full (inside the Now Playing sheet): everything. */
+      .glass.cmp { transition: transform var(--dur-snappy) var(--spring-snappy); -webkit-tap-highlight-color: transparent; }
+      .glass.cmp.squeeze { transform: scale(.96); }
+      .glass.cmp .vol, .glass.cmp .sm, .glass.cmp .cb { display:none; }
+      .glass.cmp .prog { pointer-events:none; margin-top: 24px; }
+      .glass.cmp .art { width: 316px; height: 316px; } /* the volume row moved into the full player: the art takes the height back */
+      .glass.cmp .t { font-size: 23px; }
+      .glass.full .cap .on, .glass.full .lst, .glass.full .route { display:none; }
+      .glass.full .art { width: 300px; height: 300px; }
+      .glass.full .ctl { display:grid; grid-template-columns: var(--btn-s) minmax(0, 1fr) var(--btn-s); align-items:center; }
+      .glass.full .vol { padding-bottom: 4px; }
+      /* full: shuffle / repeat flank the transport; filled ink when on */
+      .ib.sm { width: var(--btn-s); height: var(--btn-s); border-radius: 12px; color: var(--card-fg-2); transition: background-color .25s var(--ease-out), color .25s var(--ease-out); }
+      .ib.sm ha-icon { --mdc-icon-size: 24px; }
+      .ib.sm.act { background: var(--card-fg, #fff); color: var(--card-bg-ink, #1d1d1f); }
+      /* full: Like and Sleep Timer at the caption's trailing end (Music's star and ⋯ beside the title) */
+      .cb { margin-left:auto; display:flex; gap: 6px; margin-right: -8px; }
+      .cbb { width: var(--btn-s); height: var(--btn-s); margin: -12px 0; border-radius: 22px; display:flex; align-items:center; justify-content:center; color: var(--card-fg-2); }
+      .cbb ha-icon { --mdc-icon-size: 24px; color: inherit; transition: transform var(--dur-bouncy) var(--spring-bouncy); }
+      .cbb:active { background: var(--card-fill-2, rgba(255,255,255,.12)); }
+      .cbb.on { color: var(--card-fg, #fff); }
+      .cbb.hide { visibility:hidden; }
+      .cbb.wait { opacity:.4; }
+      .lk.pop ha-icon { animation: lkpop var(--dur-bouncy) var(--spring-bouncy); }
+      @keyframes lkpop { from { transform: scale(.6); } to { transform: none; } }
       /* v4.11 sleep timer running: moon + time left after the headline */
       .cap .zz { display:none; align-items:center; gap: 4px; flex-shrink:0; text-transform:none; letter-spacing:0; font-weight: 600; font-size: 15px; }
       .cap .zz.on { display:flex; }
@@ -2053,7 +2097,6 @@ class PanelMediaCard extends PanelBase {
       .rb { width: var(--btn-s); height: var(--btn-s); border-radius: 22px; display:flex; align-items:center; justify-content:center; flex-shrink:0; color: var(--card-fg-2); }
       .rb ha-icon { --mdc-icon-size: 24px; }
       .rb:active { background: var(--card-fill-2, rgba(255,255,255,.12)); }
-      .glass.rest .more { display:none; }
       /* route button: quiet while music plays (the device is named in the header); it becomes the filled, prominent button only when nothing is playing,
          because choosing a device is then the next step (HIG Buttons, Writing) */
       .route.cta { width: var(--btn-l); height: var(--btn-l); border-radius: 28px; background: var(--card-fg, #fff); color: var(--card-bg-ink, #1d1d1f); }
@@ -2073,32 +2116,50 @@ class PanelMediaCard extends PanelBase {
       .glass.rest .vol > ha-icon, .glass.rest .vol .sld { visibility:hidden; }
     </style>
     <div class="glass"><div class="tint"><i class="t1"></i><i class="t2"></i></div>
-      <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="zz" aria-label="Sleep timer"><ha-icon icon="mdi:power-sleep"></ha-icon><span></span></span><span class="on"></span></div>
+      <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="zz" aria-label="Sleep timer"><ha-icon icon="mdi:power-sleep"></ha-icon><span></span></span><span class="on"></span>
+        <span class="cb"><button class="cbb lk press hide" aria-label="Add to Liked Songs" aria-pressed="false"><ha-icon icon="mdi:heart-outline"></ha-icon></button>
+          <button class="cbb slp press" aria-label="Sleep Timer"><ha-icon icon="mdi:power-sleep"></ha-icon></button></span></div>
       <div class="top">
         <div class="art paused"><ha-icon icon="mdi:music-note"></ha-icon><div class="a1"></div><div class="a2"></div></div>
         <div class="meta"><div class="t"></div><div class="ar muted"></div><div class="al muted"></div></div>
       </div>
       <div class="prog"><div class="sld thin" role="slider" aria-label="Playback position"><div class="tr"><div class="fl"></div></div></div><div class="times muted"><span class="cur"></span><span class="dur"></span></div></div>
       <div class="ctl">
-        <button class="ib press" data-a="prev" aria-label="Previous"><ha-icon icon="mdi:rewind"></ha-icon></button>
-        <button class="ib play press" data-a="play" aria-label="Play or pause"><ha-icon icon="mdi:play"></ha-icon></button>
-        <button class="ib press" data-a="next" aria-label="Next"><ha-icon icon="mdi:fast-forward"></ha-icon></button>
-        <button class="resume press"><ha-icon icon="mdi:play"></ha-icon><span></span></button>
+        <button class="ib sm press" data-a="shuffle" aria-label="Shuffle" aria-pressed="false"><ha-icon icon="mdi:shuffle-variant"></ha-icon></button>
+        <div class="mid">
+          <button class="ib press" data-a="prev" aria-label="Previous"><ha-icon icon="mdi:rewind"></ha-icon></button>
+          <button class="ib play press" data-a="play" aria-label="Play or pause"><ha-icon icon="mdi:play"></ha-icon></button>
+          <button class="ib press" data-a="next" aria-label="Next"><ha-icon icon="mdi:fast-forward"></ha-icon></button>
+          <button class="resume press"><ha-icon icon="mdi:play"></ha-icon><span></span></button>
+        </div>
+        <button class="ib sm press" data-a="repeat" aria-label="Repeat"><ha-icon icon="mdi:repeat"></ha-icon></button>
       </div>
       <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="sld thin" role="slider" aria-label="Volume"><div class="tr"><div class="fl"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
         <button class="rb lst press" aria-label="Spotify library"><ha-icon icon="mdi:playlist-music"></ha-icon></button>
-        <button class="rb route press" aria-label="Play on"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button>
-        <button class="rb more press" aria-label="More" aria-haspopup="menu"><ha-icon icon="mdi:dots-horizontal"></ha-icon></button></div>
+        <button class="rb route press" aria-label="Play on"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button></div>
     </div>`;
     const $ = (s) => this._root.querySelector(s);
     this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () =>
-      ({ play: () => { haptic(); const fail = () => { this._update(); this._flash("Spotify couldn’t do that right now"); }; Media.toggle(this._config.entity, Media.isPlaying(this._st), fail); this._update(); }, prev: () => this._prev(), next: () => this._svc("media_next_track") })[b.dataset.a]()));
-    $(".more").addEventListener("click", () => this._menu());
+      ({ play: () => { haptic(); const fail = () => { this._update(); this._flash("Spotify couldn’t do that right now"); }; Media.toggle(this._config.entity, Media.isPlaying(this._st), fail); this._update(); }, prev: () => this._prev(), next: () => this._svc("media_next_track"),
+         shuffle: () => this._mode("shuffle", !this._modeVal("shuffle")), repeat: () => this._mode("repeat", { off: "all", all: "one", one: "off" }[this._modeVal("repeat")] || "all") })[b.dataset.a]()));
+    const full = (this._full = this._config.mode === "full"), g = $(".glass");
+    g.classList.add(full ? "full" : "cmp");
+    $(".lk").addEventListener("click", () => this._like());
+    $(".slp").addEventListener("click", () => { haptic(); Sheet.push({ type: "sleep", entity: this._config.entity }); });
+    if (!full) { // compact: tap anywhere but a button = squeeze, then the full player zooms out of the card
+      let down = null;
+      const cancel = () => { down = null; g.classList.remove("squeeze"); };
+      g.addEventListener("pointerdown", (e) => { if (e.button > 0 || e.target.closest("button")) return; down = { x: e.clientX, y: e.clientY }; g.classList.add("squeeze"); });
+      g.addEventListener("pointermove", (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) cancel(); });
+      g.addEventListener("pointercancel", cancel); g.addEventListener("pointerleave", cancel);
+      g.addEventListener("pointerup", () => { if (!down) return; cancel(); haptic(); Sheet.open({ type: "nowplaying", entity: this._config.entity }, g.getBoundingClientRect()); });
+    }
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
     const lib = (r) => Sheet.open({ type: "spotify", entity: this._config.entity }, r);
     $(".lst").addEventListener("click", () => { haptic(); lib($(".lst").getBoundingClientRect()); });
     $(".resume").addEventListener("click", () => this._resume());
-    Media.card = this; this._last = SP.mem().last || null;
+    if (!full) Media.card = this; // the main-page card is the one the idle face, menus and volume keys talk to
+    this._last = SP.mem().last || null;
     this._vol = 0;
     const showVol = (v) => { this._vol = v; $(".vol .fl").style.transform = `scaleX(${v / 100})`; };
     this._showVol = showVol;
@@ -2221,7 +2282,7 @@ class PanelMediaCard extends PanelBase {
     $(".play ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
     $(".art").classList.toggle("paused", !playing);
     for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
-    this._likeSync(a, active);
+    this._paintModes(active); this._likeSync(a, active);
     $(".route").classList.toggle("cta", !active && !rest);
     const art = active ? a.entity_picture : rest ? L.art || null : null;
     if (art !== this._art) {
