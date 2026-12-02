@@ -1,0 +1,6 @@
+id=panel-powerkey
+name=Panel power key
+version=1
+versionCode=1
+author=tablet-panel
+description=Maps the power key (scan 116) to F12+WAKE so /data/adb/ha/power-key.sh handles it (single = screensaver, double = off, hold = power menu). Remove to restore stock.
