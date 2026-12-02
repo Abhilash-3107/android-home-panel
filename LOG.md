@@ -489,3 +489,31 @@ The full audit (one finding + link per HIG page, prioritised issues, keep/move/r
 ### Undo
 - The previous version is tagged **`panel-v3.2.1`** (commit 585d71a). `git revert f77ae21` (or `git checkout panel-v3.2.1 -- ha-config/www/panel/panel.js ha-config/themes/panel.yaml ha-config/dashboards/panel.yaml ha-config/packages/panel.yaml ha-config/configuration.yaml`), then `tools/deploy-config restart`.
 - On-device config backups taken before each v4 deploy are in `/data/adb/ha/config-backups/` (the first one, before v4.0.0: `config-20261202-042430.tgz`).
+
+---
+
+## 2026-12-02 — Phase 5.1: owner-approved proposals (panel v4.1.0) — **NOT YET DEPLOYED**
+The owner approved all four Phase 5 proposals. The code is written and passes `node --check`, but **it has not been deployed or verified**: the tablet went offline before the deploy (no ping, no adb, no HA at 11:29).
+It had been on battery since the owner unplugged it at 04:16, with the screen always on, so it has most likely drained and powered off. Per Phase 4d it doesn't boot by itself when power returns: **plug it in and press the side key**, then run `tools/deploy-config restart`.
+The tablet still runs v4.0.3.
+
+### Changes (in the repo)
+1. **Mini player when nothing is playing.** Triggers: idle, off, no device, or paused for more than `collapse_after` (600 s); `mini: false` turns it off.
+   Now Playing collapses to one 132 px row (art 96, title, artist, play, Play On route button). The lamp tiles take the freed height (602 px) as tall tiles: 64 px icon, 24 px name, a 14 px brightness bar in a 44 px hit area. Tap/drag/hold gestures are unchanged.
+   It expands as soon as playback starts. **Scenes stay in the Lights sheet** (the mock's scene chips were not built).
+   The new `Stage` controller swaps layout-card's grid rows/areas inline (landscape `132px / 136px / 1fr`, areas `"hero media" "hero lights" "forecast lights"`; portrait only shrinks the media row) and restores the originals for full. The left column never moves.
+   Motion: FLIP on the inner `.glass` (scaleY from the top) and the lights `.wrap` (translateY) with `--spring-sheet`, while the card content crossfades. Transform/opacity only. Reduced motion: crossfade only.
+2. **"More" removed from Settings.** The view stays in `dashboards/panel.yaml`, reachable only by URL (`/dashboard-panel/more`), with a comment there. It can come back as a sheet. The hero's `more:` option was dropped.
+3. **Clock weight 200 → 250** on the main page and the idle face. Rolling digits use the same spans, so alignment is unchanged (still to be confirmed on the device).
+4. **Red night idle face** while Dim at Night is on and it's within `dim_from`–`dim_until` (23:00–06:00): black background, colour fields off, clock/date/weather/battery in #ff3324 at 58 %, no album art. Burn-in safety comes from the face drift and the pixel shift.
+   The daytime face is unchanged. The Settings footer now says so.
+
+Files: `www/panel/panel.js` (v4.1.0), `configuration.yaml` (`?v=4.1.0`), `dashboards/panel.yaml`, `DESIGN.md`, `.claude/skills/panel-apple-design/SKILL.md`.
+
+### To verify after deploy (screenshots `screens/v4.1-*`)
+- Idle Spotify → mini player + tall tiles (dark and light). Playing → full card. Watch the morph when playback starts.
+- Night idle face is red (before 06:00, or temporarily set `dim_from`/`dim_until` on `panel-ambient-card`, then restore). The daytime face is unchanged.
+- Clock digits at weight 250. Settings has no More row. Portrait in Chrome.
+
+### Undo
+`git revert` this commit (v4.0.3 = commit f77ae21; v3.2.1 = tag `panel-v3.2.1`), then `tools/deploy-config restart`.

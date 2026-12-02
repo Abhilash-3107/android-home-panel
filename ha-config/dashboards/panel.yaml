@@ -37,12 +37,14 @@ views:
           # date + clock only; the weather widget below carries all weather (v4)
           - type: custom:panel-hero-card
             appearance: input_select.panel_appearance
-            more: /dashboard-panel/more
             delay: 0
             view_layout: { grid-area: hero }
 
+          # Now Playing collapses to a mini player when nothing plays (idle/off/no device, or paused > collapse_after s);
+          # the lights card then takes the freed height (v4.1). mini: false turns this off.
           - type: custom:panel-media-card
             entity: media_player.spotify
+            collapse_after: 600
             delay: 60
             view_layout: { grid-area: media }
 
@@ -85,6 +87,8 @@ views:
             weather: weather.home
             media: media_player.spotify
 
+  # More: no longer linked from the panel UI (v4.1, owner decision; it may return as a sheet once calendar/devices exist).
+  # Still reachable by URL for admin use: /dashboard-panel/more
   - title: More
     path: more
     type: panel
