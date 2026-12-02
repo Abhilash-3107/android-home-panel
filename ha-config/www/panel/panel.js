@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.12.0";
+const PANEL_VERSION = "4.12.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2018,7 +2018,7 @@ class PanelMediaCard extends PanelBase {
       .art div { position:absolute; inset:0; background-size:cover; background-position:center; opacity:0; transition: opacity .8s var(--ease-out); }
       .art div.on { opacity:1; }
       .art ha-icon { position:absolute; inset:0; margin:auto; width:72px; height:72px; --mdc-icon-size: 72px; opacity:.4; }
-      .meta { flex:1; min-width:0; }
+      .meta { flex:1; min-width:0; align-self:flex-end; margin-bottom: -4px; } /* v4.12.1: anchored to the art's bottom edge (Music widget / Lock Screen), not centred; -4 px = descender, so the last line sits on the art's edge */
       .t { font-size: 24px; font-weight: 700; letter-spacing:-.4px; line-height:1.15; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
       .ar { font-size: 19px; font-weight: 500; margin-top: 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .al { font-size: 15px; font-weight: 500; margin-top: 3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
