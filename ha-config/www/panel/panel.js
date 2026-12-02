@@ -3,6 +3,8 @@
  *
  *  custom:panel-hero-card      date + clock (rolling digits) on the wallpaper; ⋯ / long-press clock = Settings sheet
  *  custom:panel-forecast-card  weather widget: now (location, temp, glyph, AQI slot) + Today and the next 2 days with a "now" dot; tap = Weather sheet (hourly, 10 days)
+ *  v4.6: Now Playing — art-tinted card (artColor), seekable 4 px progress bar, shared slider anatomy (thin/medium/fat), Spotify sheet (playlists via browse_media),
+ *        idle-face play/pause badge. See docs/research/media.md.
  *  v4.5: lights — whole-tile drag-to-dim, scene highlight hardened, light detail (White | Colour, kelvin slider, wheel), Music scene (album-art tint).
  *  v4.4: sheets size to their content (no `h:`), date + clock centred (Lock Screen), AQI slot reserved, now-dot on Today's range bar.
  *
@@ -24,7 +26,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.5.0";
+const PANEL_VERSION = "4.6.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -48,7 +50,9 @@ const SPRINGS = { smooth: [0.5, 0], snappy: [0.35, 0.15], sheet: [0.5, 0.12], bo
   st.id = "panel-global-style";
   st.textContent = `
     @font-face{font-family:"Inter";src:url("/local/panel/InterVariable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap;}
-    :root{ ${vars} --spring: var(--spring-smooth); --ease-out: cubic-bezier(.22,1,.36,1); --ease-in: cubic-bezier(.4,0,1,1); }`;
+    /* v4.6 tokens: on-state (the Home "white tile"), system green / blue, and the two round-button tiers (secondary 44, primary 56) */
+    :root{ ${vars} --spring: var(--spring-smooth); --ease-out: cubic-bezier(.22,1,.36,1); --ease-in: cubic-bezier(.4,0,1,1);
+      --on-bg: rgba(255,255,255,.96); --on-ink: #1d1d1f; --on-ink-2: rgba(29,29,31,.8); --on-glyph: #ffcc4d; --ok: #34c759; --accent: #0a84ff; --btn-s: 44px; --btn-l: 56px; }`;
   document.head.appendChild(st);
 })();
 
@@ -214,7 +218,7 @@ function bindPress(el, { onTap, onLong, longMs = 450 }) {
 }
 
 /* gesture-driven slider: relative drag, tap-to-position, rubber-band past the ends */
-function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300, inset = 0 }) { // inset: px at both ends not used by the value (thumb radius)
+function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300, inset = 0, tap = true, onStart }) { // inset: px at both ends not used by the value (thumb radius); tap:false = drag only (a wiping hand must not seek)
   let start = null, v0 = 0, moved = false, last = 0, p = 0;
   const pos = (e) => (axis === "x" ? e.clientX : e.clientY);
   const abs = (e) => { const r = el.getBoundingClientRect(); return axis === "x" ? ((e.clientX - r.left - inset) / (r.width - 2 * inset)) * 100 : ((r.bottom - inset - e.clientY) / (r.height - 2 * inset)) * 100; };
@@ -223,7 +227,7 @@ function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300, in
     el.style.transformOrigin = over > 0 ? "50% 100%" : "50% 0%";
     el.style.transform = over ? `scaleY(${1 + Math.min(0.07, Math.abs(over) / 500)})` : "";
   };
-  el.addEventListener("pointerdown", (e) => { el.setPointerCapture(e.pointerId); start = pos(e); v0 = get(); moved = false; el.classList.add("drag"); });
+  el.addEventListener("pointerdown", (e) => { el.setPointerCapture(e.pointerId); start = pos(e); v0 = get(); moved = false; el.classList.add("drag"); onStart?.(); });
   el.addEventListener("pointermove", (e) => {
     if (start == null) return;
     const r = el.getBoundingClientRect(), size = (axis === "x" ? r.width : r.height) - 2 * inset;
@@ -238,7 +242,7 @@ function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300, in
   const end = (e) => {
     if (start == null) return;
     start = null; el.classList.remove("drag"); rubber(0);
-    if (!moved) { p = Math.round(clamp(abs(e), 0, 100)); onInput(p); }
+    if (!moved) { if (!tap) { onCommit(null, true); return; } p = Math.round(clamp(abs(e), 0, 100)); onInput(p); }
     onCommit(p, true);
   };
   el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
@@ -306,6 +310,26 @@ const BASE = `
   .press:active, .press.down { transform: scale(.96); transition-duration: .12s, .35s, .35s, .35s; transition-timing-function: var(--ease-out); }
   .cap { font-size: 13px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; }
 `;
+/* ---------- shared slider anatomy (v4.6) ----------
+   One capsule slider for every drag control: rounded track (--sl-track), fill from the left (--sl-fill), no thumb, >= 44 px hit area, grows while pressed.
+   Tiers: .thin (4 -> 12 px: progress, volume), .med (34 -> 40 px: settings brightness), .fat (the lamp detail pill: 176 px wide, rubber band).
+   The track's height (not a scale) animates, so the end caps stay round; its wrapper has a fixed height, so nothing around it moves.
+   Contexts set the two colour tokens: cards use --card-fill / --card-strong, sheets --sh-fill / --sh-fg, the pill the lamp colour. */
+const SLIDER_CSS = `
+  .sld { position:relative; display:flex; align-items:center; min-height: 44px; touch-action:none; cursor:pointer; user-select:none; -webkit-user-select:none; --sl-h: 4px; --sl-h-drag: 12px; }
+  .sld .tr { position:relative; width:100%; height: var(--sl-h); border-radius: 999px; background: var(--sl-track); overflow:hidden; transition: height var(--dur-snappy) var(--spring-snappy); }
+  .sld.drag .tr { height: var(--sl-h-drag); }
+  .sld .fl { position:absolute; inset:0; background: var(--sl-fill); transform-origin: 0 50%; transform: scaleX(0);
+             transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out), background-color .4s var(--ease-out); }
+  .sld.drag .fl { transition: opacity .3s var(--ease-out), background-color .4s var(--ease-out); }
+  .sld.med { --sl-h: 34px; --sl-h-drag: 40px; }
+  .sld.med .fl { opacity: .92; }
+  .sld.fat { display:block; min-height:0; border-radius: 46px; overflow:hidden; background: var(--sl-track); transition: transform var(--dur-bouncy) var(--spring-bouncy); }
+  .sld.fat.drag { transition: none; }
+  .sld.fat .fl { transform-origin: 50% 100%; transform: scaleY(0); }
+  .sld.off { opacity: .35; pointer-events:none; }
+  @media (prefers-reduced-motion: reduce) { .sld .tr { transition: none; } }
+`;
 const HOST = `
   :host { display:block; height:100%; font-family: var(--panel-font, Inter, system-ui, sans-serif); color: var(--panel-fg, #fff);
     font-feature-settings: "tnum" 1, "cv11" 1, "ss01" 1; -webkit-font-smoothing: antialiased;
@@ -324,7 +348,7 @@ const TILE_CSS = `
   .lamp { position:relative; display:flex; align-items:center; gap: 14px; box-sizing:border-box; padding: 0 16px; min-height: 88px; width:100%;
           border-radius: 24px; overflow:hidden; user-select:none; -webkit-user-select:none; touch-action: none; cursor:pointer; }
   .lamp.flat { background: var(--sh-fill, rgba(255,255,255,.1)); touch-action: pan-y; }
-  .lamp.on { background: rgba(255,255,255,.96); color: #1d1d1f; --muted: rgba(29,29,31,.8); } /* .8 keeps the status line >= 4.5:1 on the pastel fill too */
+  .lamp.on { background: var(--on-bg); color: var(--on-ink); --muted: var(--on-ink-2); } /* .8 keeps the status line >= 4.5:1 on the pastel fill too */
   .lamp.na { opacity: .5; }
   .lamp > :not(.fill) { position:relative; z-index:1; }
   .lamp .fill { position:absolute; inset:0; z-index:0; border-radius:inherit; pointer-events:none; background: var(--fc, #ffe08a); opacity:0;
@@ -338,11 +362,11 @@ const TILE_CSS = `
               background: var(--card-fill-2, rgba(255,255,255,.16)); transition: background-color .4s var(--ease-out), color .4s var(--ease-out); }
   .lamp.flat:not(.on) .ic { background: var(--sh-fill-2, rgba(255,255,255,.14)); }
   .lamp .ic ha-icon { --mdc-icon-size: 28px; }
-  .lamp.on .ic { background: var(--lc, #ffcc4d); color: #1d1d1f; }
+  .lamp.on .ic { background: var(--lc, var(--on-glyph)); color: var(--on-ink); }
   .lamp .tx { min-width:0; flex:1; }
   .lamp .nm { font-size: 17px; font-weight: 600; letter-spacing: -.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .lamp .st { font-size: 15px; font-weight: 500; color: var(--muted, rgba(255,255,255,.66)); margin-top: 2px; }
-  .lamp.flat .st { color: var(--sh-fg-2); } .lamp.flat.on .st { color: rgba(29,29,31,.8); }
+  .lamp.flat .st { color: var(--sh-fg-2); } .lamp.flat.on .st { color: var(--on-ink-2); }
   .lamp .more { width: 44px; height: 44px; margin-right: -8px; border-radius: 22px; display:flex; align-items:center; justify-content:center; opacity:.55; }
   .lamp .more ha-icon { --mdc-icon-size: 22px; }
 `;
@@ -468,9 +492,7 @@ const MusicSync = {
     const img = new Image();
     img.onload = () => {
       if (gen !== this.gen) return;
-      let c = null;
-      try { const cv = document.createElement("canvas"); cv.width = cv.height = 48; const cx = cv.getContext("2d", { willReadFrequently: true }); cx.drawImage(img, 0, 0, 48, 48); c = artColor(cx.getImageData(0, 0, 48, 48).data); } catch (e) { console.warn("panel: music art", e); }
-      this._apply(c, gen);
+      this._apply(artSample(img), gen);
     };
     img.onerror = () => { if (gen === this.gen && retry) this._t = setTimeout(() => this._extract(url, gen, false), 3000); };
     img.src = url;
@@ -492,6 +514,97 @@ const MusicSync = {
       Panel.hass.callService("light", "turn_on", { entity_id: lamp, hs_color: [Math.round(h * 10) / 10, Math.round(s * 10) / 10] });
       if (i < N) await new Promise((r) => setTimeout(r, 300));
     }
+  },
+};
+
+/* ---------- art helpers (v4.6) ----------
+   One sampler for everything that reads the cover: the Music scene (lamp hue) and the Now Playing tint both go through artColor(). The proxied art
+   is same-origin, so the canvas is not tainted. */
+function artSample(img) { // -> { h, s } | null (monochrome or unreadable)
+  try { const cv = document.createElement("canvas"); cv.width = cv.height = 48; const cx = cv.getContext("2d", { willReadFrequently: true }); cx.drawImage(img, 0, 0, 48, 48); return artColor(cx.getImageData(0, 0, 48, 48).data); }
+  catch (e) { console.warn("panel: art", e); return null; }
+}
+const ART_C = new Map(); // art identity (the proxy's cache= value, not its token) -> { h, s } | null
+const artKey = (url) => { try { const u = new URL(url, location.href); return u.searchParams.get("cache") || u.pathname; } catch (_) { return url; } };
+const artRemember = (key, c) => { if (ART_C.size >= 24) ART_C.delete(ART_C.keys().next().value); ART_C.set(key, c); };
+
+/* Now Playing tint: the art's dominant hue, put into OKLCH, with lightness and chroma CLAMPED per theme so the theme's own ink stays readable
+   (the ink never flips with the art; Panel Light = dark ink, Panel Dark = white ink). A guard then darkens (Dark) or lightens (Light) the colour until
+   the secondary ink, composited over the tint at its opacity on the worst possible backdrop (white behind the dark theme, black behind the light one),
+   reaches 4.6:1. Primary ink is always higher. docs/research/media.md section 1.4. */
+const delin = (c) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
+const contrastRatio = (a, b) => { const x = relLum(a), y = relLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+function oklchRgb(L, C, hDeg) { // OKLCH -> sRGB 0..255; chroma is reduced until the colour is inside the gamut
+  const t = (hDeg * Math.PI) / 180;
+  for (let i = 0; i < 14; i++) {
+    const a = C * Math.cos(t), b = C * Math.sin(t);
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const c = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+    if (c.every((v) => v >= -0.001 && v <= 1.001)) return c.map((v) => Math.round(delin(clamp(v, 0, 1))));
+    C *= 0.88;
+  }
+  const g = Math.round(delin(clamp(L ** 3, 0, 1))); return [g, g, g];
+}
+function oklabHue(rgb) { // hue (deg) of an sRGB colour in OKLab
+  const q = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }, [r, g, b] = rgb.map(q);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return ((Math.atan2(0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s) * 180) / Math.PI + 360) % 360; // atan2(b, a)
+}
+const TINT = { dark: { L: [0.36, 0.28], cap: 0.11 }, light: { L: [0.93, 0.9], cap: 0.08 } };
+function npTint(art, ink) { // art { h, s } from artColor (HSV hue); ink { dark, fg [r,g,b], a2 (secondary alpha), alpha (tint opacity) } -> [rgb1, rgb2]
+  const T = ink.dark ? TINT.dark : TINT.light, worst = ink.dark ? [255, 255, 255] : [0, 0, 0];
+  const hue = oklabHue(hsvCss(art.h, 100).match(/\d+/g).map(Number)), C = clamp(0.03 + art.s * 0.16, 0.03, T.cap);
+  const mk = (L, h) => {
+    let rgb;
+    for (let i = 0; i < 60; i++) {
+      rgb = oklchRgb(L, C, h);
+      const bg = rgb.map((v, k) => ink.alpha * v + (1 - ink.alpha) * worst[k]), fg = ink.fg.map((v, k) => ink.a2 * v + (1 - ink.a2) * bg[k]);
+      if (contrastRatio(fg, bg) >= 4.6) break;
+      L += ink.dark ? -0.01 : 0.01;
+    }
+    return rgb;
+  };
+  return [mk(T.L[0], hue), mk(T.L[1], hue + 25)];
+}
+function cssRgba(v) { // "#rrggbb" | "rgb(a)(r, g, b[, a])" -> [r, g, b, a]
+  v = (v || "").trim(); let m = v.match(/^#([0-9a-f]{6})$/i);
+  if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; }
+  m = v.match(/rgba?\(([^)]+)\)/); if (!m) return null;
+  const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p[3] ?? 1];
+}
+
+/* ---------- media helpers (v4.6) shared by the card, the Spotify sheet and the idle face ---------- */
+const Media = {
+  opt: null,
+  call(entity, s, d = {}) { return Promise.resolve(Panel.hass?.callService("media_player", s, { entity_id: entity, ...d }, undefined, false)); },
+  /* HA only learns of a change on its next poll (10 s fast poll in packages/panel.yaml): ask for a fresh state at +1 s and +4 s */
+  refreshSoon(entity) { [1000, 4000].forEach((ms) => setTimeout(() => Promise.resolve(Panel.hass?.callService("homeassistant", "update_entity", { entity_id: entity }, undefined, false)).catch(() => {}), ms)); },
+  /* play/pause with an optimistic glyph held for 12 s (like the volume lock) unless the state agrees sooner */
+  toggle(entity, playing) { this.opt = { entity, playing: !playing, until: Date.now() + 12000 }; this.refreshSoon(entity); return this.call(entity, "media_play_pause").catch((e) => { this.opt = null; console.warn("panel: media", e); }); },
+  isPlaying(st) { const o = this.opt; if (o && Date.now() < o.until) { if ((st?.state === "playing") === o.playing) this.opt = null; else return o.playing; } return st?.state === "playing"; },
+};
+const MPF = { PLAY_MEDIA: 512, BROWSE_MEDIA: 131072 }; // MediaPlayerEntityFeature bits. The Spotify entity only reports them while a device has a session (idle = SELECT_SOURCE only)
+const feat = (st, bit) => !!((st?.attributes?.supported_features || 0) & bit);
+
+/* Spotify browsing + the panel's own memory (what was started from here, for Recent and Up Next). Browse results are cached 5 min (stale-while-revalidate). */
+const SP = {
+  cache: new Map(), k: "panel.spotify",
+  mem() { try { return JSON.parse(localStorage.getItem(this.k) || "{}"); } catch (_) { return this._m || {}; } },
+  save(o) { this._m = o; try { localStorage.setItem(this.k, JSON.stringify(o)); } catch (_) {} },
+  remember(it, isContext) { // newest first, 5 entries, no duplicates; a playlist or album is also the context Up Next derives from
+    const m = this.mem(), r = (m.recent || []).filter((x) => x.id !== it.id); r.unshift({ title: it.title, id: it.id, type: it.type, thumb: it.thumb || "" });
+    m.recent = r.slice(0, 5); if (isContext) m.ctx = { id: it.id, type: it.type, title: it.title }; else delete m.ctx; this.save(m);
+  },
+  source(s) { const m = this.mem(); if (s && m.source !== s) { m.source = s; this.save(m); } return m.source; },
+  browse(entity, id, type) {
+    return Panel.hass.connection.sendMessagePromise({ type: "media_player/browse_media", entity_id: entity, ...(id ? { media_content_id: id, media_content_type: type || id } : {}) })
+      .then((r) => (r.children || []).map((c) => ({ title: c.title, id: c.media_content_id, type: c.media_content_type, thumb: c.thumbnail || "", can_play: !!c.can_play })));
+  },
+  list(entity, id, type, cb) { // cb(items, stale) now (cached) and again when fresh; cb(null, false, err) on failure
+    const c = this.cache.get(id), fresh = c && Date.now() - c.t < 300000;
+    if (c) cb(c.items, !fresh);
+    if (fresh) return;
+    this.browse(entity, id, type).then((items) => { this.cache.set(id, { t: Date.now(), items }); cb(items, false); }).catch((e) => { console.warn("panel: spotify browse", id, e); if (!c) cb(null, false, e); });
   },
 };
 
@@ -540,8 +653,9 @@ const SHEET_CSS = `
           --sh-fg: var(--panel-sheet-fg, #fff); --sh-fg-2: var(--panel-sheet-fg-2, rgba(235,235,245,.6)); --sh-fg-3: var(--panel-sheet-fg-3, rgba(235,235,245,.3));
           --sh-bg: var(--panel-sheet-bg, rgba(30,30,34,.74)); --sh-group: var(--panel-sheet-group, rgba(255,255,255,.07));
           --sh-fill: var(--panel-sheet-fill, rgba(118,118,128,.24)); --sh-fill-2: var(--panel-sheet-fill-2, rgba(118,118,128,.32));
-          --sh-sep: var(--panel-sheet-sep, rgba(84,84,88,.5)); --sh-thumb: var(--panel-sheet-thumb, #636366); }
-  ${BASE}
+          --sh-sep: var(--panel-sheet-sep, rgba(84,84,88,.5)); --sh-thumb: var(--panel-sheet-thumb, #636366);
+          --sl-track: var(--sh-fill); --sl-fill: var(--sh-fg); }
+  ${BASE}${SLIDER_CSS}
   .dim { position:absolute; inset:0; background: rgba(0,0,0,.35); opacity:0; transition: opacity .35s var(--ease-out); }
   :host(.open) { pointer-events:auto; }
   :host(.open) .dim { opacity:1; }
@@ -556,7 +670,8 @@ const SHEET_CSS = `
   .sheet.nh { transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out); } /* no height animation while the sheet is zooming in */
   .grab { position:absolute; top: 7px; left: 50%; width: 40px; height: 5px; margin-left:-20px; border-radius: 3px; background: var(--sh-fg-3); }
   header { flex-shrink:0; height: 76px; display:grid; grid-template-columns: 64px 1fr 64px; align-items:center; padding: 6px 14px 0; touch-action:none; }
-  .lead { width: 48px; height: 48px; border-radius: 24px; background: var(--sh-fill); display:flex; align-items:center; justify-content:center; }
+  .lead { position:relative; width: var(--btn-s); height: var(--btn-s); border-radius: 22px; background: var(--sh-fill); display:flex; align-items:center; justify-content:center; }
+  .lead::after { content:""; position:absolute; inset:-6px; } /* 56 px hit area, like the clock-area ⋯ button */
   .lead ha-icon { --mdc-icon-size: 24px; }
   .ttl { text-align:center; font-size: 19px; font-weight: 600; letter-spacing: -.3px; transition: opacity .2s; }
   .pages { position:relative; flex:1; overflow:hidden; }
@@ -579,23 +694,18 @@ const SHEET_CSS = `
   .scene .si ha-icon { --mdc-icon-size: 24px; }
   .scene .sn { font-size: 16px; font-weight: 600; white-space:nowrap; }
   .scene { transition: transform var(--dur-snappy) var(--spring-snappy), background-color .35s var(--ease-out), color .35s var(--ease-out); }
-  .scene.active { background: rgba(255,255,255,.94); color:#1d1d1f; }
-  .scene.active .si { background: #ffcc4d; color: #1d1d1f; }
+  .scene.active { background: var(--on-bg); color: var(--on-ink); }
+  .scene.active .si { background: var(--on-glyph); color: var(--on-ink); }
   .scene.ran { animation: ran var(--dur-bouncy) var(--spring-bouncy); }
   @keyframes ran { from { transform: scale(.9); } to { transform: none; } }
   .lamps { display:flex; flex-direction:column; gap: 12px; }
   ${TILE_CSS}
-  .lamp.on .more { color:#1d1d1f; }
+  .lamp.on .more { color: var(--on-ink); }
   .lamp.flat.on, .scene.active, .pw.on { box-shadow: 0 4px 18px rgba(0,0,0,.10); }
   /* light detail (v4.5): brightness pill left; White | Colour on the right */
   .ld { display:grid; grid-template-columns: 176px 1fr; gap: 0 28px; align-items:start; padding-top: 6px; }
   .bv { font-size: 40px; font-weight: 600; letter-spacing: -1px; text-align:center; margin-bottom: 14px; }
-  .pill { position:relative; width: 176px; height: 420px; border-radius: 46px; overflow:hidden; background: var(--sh-fill); touch-action:none;
-          transition: transform var(--dur-bouncy) var(--spring-bouncy); }
-  .pill.drag { transition: none; }
-  .pill .pf { position:absolute; inset:0; background: var(--lc, #fff); transform-origin: 50% 100%; transform: scaleY(0);
-              transition: transform var(--dur-smooth) var(--spring-smooth), background-color .4s var(--ease-out); }
-  .pill.drag .pf { transition: background-color .4s; }
+  .pill { position:relative; width: 176px; height: 420px; --sl-fill: var(--lc, #fff); }
   .pill ha-icon { position:absolute; left:0; right:0; bottom: 28px; margin:0 auto; width:38px; height:38px; --mdc-icon-size: 38px; color: rgba(29,29,31,.55); pointer-events:none; }
   .pill.off ha-icon { color: var(--sh-fg-2); }
   .opts { display:flex; flex-direction:column; min-width:0; }
@@ -625,17 +735,17 @@ const SHEET_CSS = `
   .wheel.drag .wn { transform: scale(1.18); }
   .favs { display:grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 20px; }
   .fav { position:relative; aspect-ratio: 1; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.1), 0 3px 10px rgba(0,0,0,.18); }
-  .pw { margin-top: 22px; height: 60px; border-radius: 30px; display:flex; align-items:center; justify-content:center; gap: 10px; font-size: 17px; font-weight: 600;
+  .pw { margin-top: 22px; height: var(--btn-l); border-radius: 28px; display:flex; align-items:center; justify-content:center; gap: 10px; font-size: 17px; font-weight: 600;
         background: var(--sh-fill); }
   .pw ha-icon { --mdc-icon-size: 22px; }
-  .pw.on { background: rgba(255,255,255,.94); color:#1d1d1f; }
+  .pw.on { background: var(--on-bg); color: var(--on-ink); }
   /* grouped list (settings, play on) */
   .group { background: var(--sh-group); border-radius: 20px; overflow:hidden; }
   .row { min-height: 60px; display:flex; align-items:center; gap: 14px; padding: 0 18px; box-sizing:border-box; width:100%; font-size: 17px; font-weight: 500; position:relative; }
   .row + .row::before { content:""; position:absolute; top:0; left: 18px; right:0; height: 1px; background: var(--sh-sep); transform: scaleY(.5); }
   .row .lbl { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .row .ri { --mdc-icon-size: 24px; opacity:.85; }
-  .row .chk { --mdc-icon-size: 24px; color: #0a84ff; opacity:0; transition: opacity .2s; }
+  .row .chk { --mdc-icon-size: 24px; color: var(--accent); opacity:0; transition: opacity .2s; }
   .row.sel .chk { opacity:1; }
   .row .chev { --mdc-icon-size: 22px; color: var(--sh-fg-3); }
   .row.btn:active { background: var(--sh-fill); }
@@ -648,18 +758,29 @@ const SHEET_CSS = `
   .sw2 { position:relative; width: 64px; height: 39px; border-radius: 20px; background: var(--sh-fill-2); flex-shrink:0; transition: background-color .3s var(--ease-out); }
   .sw2::after { content:""; position:absolute; top: 3px; left: 3px; width: 33px; height: 33px; border-radius: 17px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.18);
                 transition: transform var(--dur-snappy) var(--spring-snappy); }
-  .sw2.on { background: #34c759; }
+  .sw2.on { background: var(--ok); }
   .sw2.on::after { transform: translateX(25px); }
   .ver { text-align:center; font-size: 12px; color: var(--sh-fg-3); margin-top: 22px; }
   /* brightness slider (Control Center style fill, inside a grouped row) */
   .brow { gap: 14px; }
   .brow .bi { --mdc-icon-size: 20px; color: var(--sh-fg-2); flex-shrink:0; } .brow .bi.big { --mdc-icon-size: 26px; }
-  .bbar { flex:1; position:relative; height: 34px; border-radius: 17px; background: var(--sh-fill); overflow:hidden; touch-action: none; cursor: pointer; }
-  .bbar .bf { position:absolute; inset:0; background: var(--sh-fg); opacity: .92; transform-origin: 0 50%; transform: scaleX(.5);
-              transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
-  .bbar.drag .bf { transition: opacity .3s; }
-  .bbar.auto .bf { opacity: .45; }
+  .bbar { flex:1; }
+  .bbar.auto .fl { opacity: .45; }
   .sub:empty { visibility:hidden; }
+  /* Spotify sheet (v4.6) */
+  .spr { min-height: 64px; gap: 14px; }
+  .spr .th { position:relative; width: 48px; height: 48px; border-radius: 10px; background: var(--sh-fill-2); overflow:hidden; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
+  .spr .th ha-icon { --mdc-icon-size: 24px; color: var(--sh-fg-2); }
+  .spr .th img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; transition: opacity .3s var(--ease-out); }
+  .spr .th.ld img { opacity:1; }
+  .spr .tx { flex:1; min-width:0; display:flex; flex-direction:column; gap: 2px; text-align:left; }
+  .spr .nm { font-size: 17px; font-weight: 600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .spr .sb { font-size: 14px; font-weight: 500; color: var(--sh-fg-2); }
+  .spr.busy { opacity: .5; }
+  .note { text-align:center; font-size: 15px; font-weight: 500; color: var(--sh-fg-2); margin: 12px 4px 0; } .note:empty { display:none; }
+  .spempty { padding: 18px; font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--sh-fg-2); }
+  .spseg { margin-top: 14px; } .spseg.two button[data-i="2"] { display:none; }
+  .tabs .sec { margin-top: 18px; } .tabs .sec:first-child { margin-top: 4px; }
   /* weather sheet */
   .wnow { text-align:center; margin: -4px 0 6px; }
   .wnow .tp { font-size: 76px; font-weight: 200; letter-spacing: -3px; line-height: 1; margin-left: 18px; }
@@ -753,7 +874,7 @@ const Pages = {
     const grad = hasK ? `linear-gradient(90deg, ${[0, 1, 2, 3, 4, 5].map((i) => kelvinRgb(kmin + ((kmax - kmin) * i) / 5)).join(",")})` : "";
     const icon = `<ha-icon icon="${esc(p.icon || "mdi:lightbulb")}"${p.icon_rotate ? ` style="rotate:${+p.icon_rotate}deg"` : ""}></ha-icon>`;
     el.innerHTML = `<div class="sub"></div><div class="ld">
-      <div><div class="bv"></div><div class="pill" role="slider" aria-label="Brightness"><div class="pf"></div>${icon}</div></div>
+      <div><div class="bv"></div><div class="pill sld fat" role="slider" aria-label="Brightness"><div class="fl"></div>${icon}</div></div>
       <div class="opts">
         ${colour && hasK ? segHtml("lt", ["White", "Colour"]) : ""}
         <div class="tabs${colour && hasK ? " two" : ""}">
@@ -772,7 +893,7 @@ const Pages = {
     const settle = () => { block = Date.now() + 2500; };
     // brightness pill
     let cur = 0;
-    const showB = (v) => { cur = v; $(".pf").style.transform = `scaleY(${v / 100})`; $(".bv").textContent = v >= BRI_OFF ? `${v}%` : "Off"; $(".pill").classList.toggle("off", v < 12); $(".pill").setAttribute("aria-valuenow", v); };
+    const showB = (v) => { cur = v; $(".pill .fl").style.transform = `scaleY(${v / 100})`; $(".bv").textContent = v >= BRI_OFF ? `${v}%` : "Off"; $(".pill").classList.toggle("off", v < 12); $(".pill").setAttribute("aria-valuenow", v); };
     bindSlider($(".pill"), {
       axis: "y", get: () => cur,
       onInput: (v) => { drag.b = true; showB(v); },
@@ -842,7 +963,7 @@ const Pages = {
       <div class="foot">Automatic switches to Dark at sunset and to Light at sunrise.</div>
       ${hasBL ? `<div class="sec">Brightness</div>
       <div class="group">
-        <div class="row brow"><ha-icon class="bi" icon="mdi:brightness-5"></ha-icon><div class="bbar" role="slider" aria-label="Brightness"><div class="bf"></div></div><ha-icon class="bi big" icon="mdi:brightness-7"></ha-icon></div>
+        <div class="row brow"><ha-icon class="bi" icon="mdi:brightness-5"></ha-icon><div class="bbar sld med" role="slider" aria-label="Brightness"><div class="tr"><div class="fl"></div></div></div><ha-icon class="bi big" icon="mdi:brightness-7"></ha-icon></div>
         <div class="row"><span class="lbl">Automatic</span><button class="sw2 bauto" aria-label="Automatic brightness"></button></div>
       </div>
       <div class="foot">Automatic adjusts to the room by day and dims the screen in the evening and at night. Moving the slider turns it off until the next change.</div>` : ""}
@@ -860,7 +981,7 @@ const Pages = {
     }));
     // Brightness (iPadOS Display & Brightness): slider = manual level, Automatic = the schedule (adaptive by day, dim at night)
     let bDrag = false, bCur = 50, bAuto = true;
-    const bShow = (v) => { bCur = v; el.querySelector(".bf").style.transform = `scaleX(${clamp(v, 0, 100) / 100})`; el.querySelector(".bbar").setAttribute("aria-valuenow", v); };
+    const bShow = (v) => { bCur = v; el.querySelector(".bbar .fl").style.transform = `scaleX(${clamp(v, 0, 100) / 100})`; el.querySelector(".bbar").setAttribute("aria-valuenow", v); };
     const bPaint = () => { el.querySelector(".bauto").classList.toggle("on", bAuto); el.querySelector(".bbar").classList.toggle("auto", bAuto); };
     if (hasBL) {
       bindSlider(el.querySelector(".bbar"), {
@@ -959,6 +1080,116 @@ const Pages = {
     } };
     sync0 = () => pg.sync(Panel.hass);
     return pg;
+  },
+
+  /* Spotify (v4.6): playlists via media_player/browse_media, "Recently Played" tracks, and "Up Next" derived only for a playlist/album started from this panel.
+     The panel's own Recent list sits on top of Playlists. Covers load from Spotify's CDN, lazily and only while visible: the one remote-image exception (DESIGN.md §4).
+     The entity only reports BROWSE_MEDIA / PLAY_MEDIA while a device has a session (idle = SELECT_SOURCE only), so with no session the sheet says so and
+     tapping a row first selects the last used device, waits for the session, then plays. */
+  spotify(p) {
+    const el = document.createElement("div"), ent = p.entity, PL = "spotify://current_user_playlists", RP = "spotify://current_user_recently_played";
+    const kind = (t) => (/playlist/.test(t) ? "Playlist" : /album/.test(t) ? "Album" : /track/.test(t) ? "Track" : /artist/.test(t) ? "Artist" : "");
+    el.innerHTML = `<div class="group"><button class="row btn" data-a="dev"><ha-icon class="ri" icon="mdi:speaker-wireless"></ha-icon><span class="lbl"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button></div>
+      <div class="note"></div>
+      ${segHtml("spseg", ["Playlists", "Recently Played", "Up Next"])}
+      <div class="tabs">
+        <div class="tab on"><div class="rcw"><div class="sec">Recent</div><div class="group rcg"></div></div><div class="sec">Your Playlists</div><div class="group plg"></div><div class="foot plf"></div></div>
+        <div class="tab"><div class="group rpg"></div></div>
+        <div class="tab"><div class="group upg"></div><div class="foot">The rest of the playlist you started from this panel.</div></div>
+      </div>`;
+    const $ = (s) => el.querySelector(s), seg = $(".spseg");
+    const io = new IntersectionObserver((es) => es.forEach((e) => { // covers exist only while their row is on screen: bounded memory on this tablet
+      const th = e.target;
+      if (e.isIntersecting) { if (!th.querySelector("img") && th.dataset.src) { const im = new Image(); im.decoding = "async"; im.referrerPolicy = "no-referrer"; im.alt = ""; im.onload = () => th.classList.add("ld"); im.onerror = () => im.remove(); im.src = th.dataset.src; th.appendChild(im); } }
+      else { th.querySelector("img")?.remove(); th.classList.remove("ld"); }
+    }), { rootMargin: "160px 0px" });
+    const rowHtml = (it, i, btn, icon) => `<${btn ? "button" : "div"} class="row${btn ? " btn" : ""} spr" data-i="${i}"><span class="th" data-src="${esc(it.thumb)}"><ha-icon icon="${icon}"></ha-icon></span>
+      <span class="tx"><span class="nm">${esc(it.title)}</span>${kind(it.type) ? `<span class="sb">${kind(it.type)}</span>` : ""}</span></${btn ? "button" : "div"}>`;
+    const fill = (g, items, btn = true, icon = "mdi:playlist-music") => { // repaint only when the list changed
+      const sig = JSON.stringify(items.map((x) => x.id)); if (g._sig === sig) return; g._sig = sig; g._items = items;
+      g.querySelectorAll(".th").forEach((t) => io.unobserve(t));
+      g.innerHTML = items.length ? items.map((it, i) => rowHtml(it, i, btn, icon)).join("") : "";
+      g.querySelectorAll(".th").forEach((t) => io.observe(t));
+    };
+    const skel = (g) => { g._sig = "sk"; g.innerHTML = '<div class="row" style="min-height:64px"><span class="sk" style="width:48px;height:48px;border-radius:10px"></span><span class="sk" style="flex:1;height:16px"></span></div>'.repeat(5); };
+    const empty = (g, msg) => { g._sig = "empty:" + msg; g._items = []; g.innerHTML = `<div class="spempty">${esc(msg)}</div>`; };
+    let noteT = null;
+    const note = (msg) => { $(".note").textContent = msg; clearTimeout(noteT); noteT = setTimeout(() => { $(".note").textContent = ""; }, 4000); };
+    // tabs (Up Next only exists while it can be derived)
+    let tab = 0, hasUp = false;
+    const setTab = (i) => { tab = i; seg.style.setProperty("--i", i); el.querySelectorAll(".tabs > .tab").forEach((t, k) => t.classList.toggle("on", k === i)); if (i === 1) loadRecent(); };
+    seg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { haptic(); setTab(+b.dataset.i); }));
+    const setUp = (items) => {
+      hasUp = items.length > 0; seg.classList.toggle("two", !hasUp); seg.style.setProperty("--n", hasUp ? 3 : 2);
+      if (hasUp) fill($(".upg"), items, false, "mdi:music-note"); else if (tab === 2) setTab(0);
+    };
+    setUp([]);
+    // playlists, recently played
+    const state = () => Panel.hass.states[ent], can = () => feat(state(), MPF.BROWSE_MEDIA);
+    const loaded = { pl: false, rp: false }; let alive = true;
+    const loadPlaylists = () => {
+      if (loaded.pl) return; loaded.pl = true; // an error is not retried until the sheet is reopened
+      const g = $(".plg"); if (!g._sig || g._sig.startsWith("empty:")) skel(g);
+      SP.list(ent, PL, PL, (items, stale, err) => {
+        if (!alive) return;
+        if (err) { empty(g, "Couldn’t load your playlists. Try again in a moment."); return; }
+        if (!items.length) empty(g, "No playlists to show."); else fill(g, items);
+        $(".plf").textContent = items.length >= 48 ? "Showing the first 48 playlists." : "";
+      });
+    };
+    const loadRecent = () => {
+      const g = $(".rpg");
+      if (!can() && !SP.cache.get(RP)) { if (!g._sig) empty(g, "Recently played tracks appear once Spotify is playing on a device."); return; }
+      if (loaded.rp) return; loaded.rp = true;
+      if (!g._sig || g._sig.startsWith("empty:")) skel(g);
+      SP.list(ent, RP, RP, (items, stale, err) => {
+        if (!alive) return;
+        if (err) { empty(g, "Couldn’t load your recent tracks. Try again in a moment."); return; }
+        const seen = new Set(), uniq = items.filter((x) => !seen.has(x.id) && seen.add(x.id)).slice(0, 24);
+        if (!uniq.length) empty(g, "Nothing played recently."); else fill(g, uniq, true, "mdi:music-note");
+      });
+    };
+    const paintRecent = () => { const r = SP.mem().recent || []; $(".rcw").style.display = r.length ? "" : "none"; if (r.length) fill($(".rcg"), r); };
+    // play: select the last used device first when there is no session, then play_media; close the sheet and ask HA for a fresh state
+    const until = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 400)); } return fn(); };
+    let busy = false;
+    const play = async (it, row) => {
+      if (busy || !it) return; busy = true; haptic(); row?.classList.add("busy");
+      try {
+        if (!feat(state(), MPF.PLAY_MEDIA)) {
+          const src = SP.mem().source || state()?.attributes.source_list?.[0];
+          if (!src) throw new Error("no device");
+          await Panel.hass.callService("media_player", "select_source", { entity_id: ent, source: src }, undefined, false);
+          if (!(await until(() => feat(state(), MPF.PLAY_MEDIA), 9000))) throw new Error("no session");
+        }
+        await Panel.hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: it.id, media_content_type: it.type }, undefined, false);
+        SP.remember(it, /playlist|album/.test(it.type)); Media.refreshSoon(ent);
+        if (alive) Sheet.close();
+      } catch (e) { console.warn("panel: spotify play", e); if (alive) note("Open Spotify on a device, then try again."); }
+      finally { busy = false; row?.classList.remove("busy"); }
+    };
+    el.addEventListener("click", (e) => {
+      const r = e.target.closest("button.spr"); if (r) { const g = r.parentElement; play(g._items?.[+r.dataset.i], r); return; }
+      if (e.target.closest("[data-a=dev]")) { haptic(); Sheet.push({ type: "devices", entity: ent }); }
+    });
+    // Up Next: the tracks after the current one in the context started from the panel; hidden with shuffle on, or when the track isn't found
+    let upKey = null;
+    const derive = (hass) => {
+      const st = hass.states[ent], a = st?.attributes || {}, ctx = SP.mem().ctx, cur = a.media_content_id;
+      const ok = !!ctx && !!cur && a.shuffle !== true && ["playing", "paused"].includes(st?.state) && feat(st, MPF.BROWSE_MEDIA);
+      const key = ok ? `${ctx.id}|${cur}` : ""; if (key === upKey) return; upKey = key;
+      if (!ok) { setUp([]); return; }
+      SP.list(ent, ctx.id, ctx.type, (items) => { if (!alive || upKey !== key || !items) return; const i = items.findIndex((x) => x.id === cur); setUp(i >= 0 ? items.slice(i + 1, i + 21) : []); });
+    };
+    return { title: "Spotify", el, destroy() { alive = false; io.disconnect(); clearTimeout(noteT); }, sync(hass) {
+      const st = hass.states[ent], a = st?.attributes || {}, active = st && !["off", "idle", "unavailable", "standby"].includes(st.state);
+      const dl = active && a.source ? `Playing on ${a.source}` : "Choose a Device"; if ($(".row .lbl").textContent !== dl) $(".row .lbl").textContent = dl;
+      paintRecent();
+      if (can()) { loadPlaylists(); if (tab === 1) loadRecent(); }
+      else if (SP.cache.get(PL)) loadPlaylists();
+      else if (!$(".plg")._sig) empty($(".plg"), "Playlists appear once Spotify is playing on a device.");
+      derive(hass);
+    } };
   },
 
   /* Play On: Spotify Connect devices (the output-device control of a volume view) */
@@ -1494,15 +1725,17 @@ class PanelLightsCard extends PanelBase {
   }
 }
 
-/* ---------- now playing ---------- */
+/* ---------- now playing ----------
+   v4.6: art 272 px, album line, background tinted from the art (npTint), seekable progress bar (drag only), shared slider anatomy,
+   a list button next to the route button opens the Spotify sheet (tapping the art does the same in the mini player). */
 class PanelMediaCard extends PanelBase {
   _onConnect() { clearInterval(this._t); this._t = setInterval(() => this._progress(), 1000); }
   _onDisconnect() { clearInterval(this._t); }
   // notifyOnError=false: Spotify rejections (e.g. 403 "Restriction violated") are handled here instead of HA's raw error toast.
   _svc(s, d = {}, onFail, quiet) {
     if (!quiet) haptic();
-    return Promise.resolve(this._hass.callService("media_player", s, { entity_id: this._config.entity, ...d }, undefined, false))
-      .catch((e) => { console.warn("panel: media", s, e); onFail ? onFail(e) : this._flash("Spotify couldn’t do that right now"); });
+    Media.refreshSoon(this._config.entity);
+    return Media.call(this._config.entity, s, d).catch((e) => { console.warn("panel: media", s, e); onFail ? onFail(e) : this._flash("Spotify couldn’t do that right now"); });
   }
   // Apple behaviour: ⏮ restarts the song if >3 s in (or if there is no previous track in this context).
   _prev() {
@@ -1517,93 +1750,114 @@ class PanelMediaCard extends PanelBase {
     this._flashT = setTimeout(() => { el.textContent = this._flashPrev; this._flashPrev = undefined; el.classList.remove("swap"); }, 2600);
   }
   _build() {
-    this._root.innerHTML = `<style>${HOST}${GLASS}
-      .glass { height:100%; padding: 20px 24px 20px; display:flex; flex-direction:column; }
-      .bg { position:absolute; inset:-60px; z-index:-2; background-size:cover; background-position:center; filter: blur(60px) saturate(160%);
-            opacity:0; transition: opacity 1.2s var(--ease-out);
-            /* legibility: the art wash fades out under the header line (cf. HIG scroll-edge effect), so small text stays >= 4.5:1 */
-            -webkit-mask-image: linear-gradient(180deg, transparent 60px, #000 220px); mask-image: linear-gradient(180deg, transparent 60px, #000 220px); }
-      .bg.show { opacity: var(--np-art, .3); }
+    this._root.innerHTML = `<style>${HOST}${GLASS}${SLIDER_CSS}
+      .glass { height:100%; padding: 20px 24px 20px; display:flex; flex-direction:column; --sl-track: var(--card-fill, rgba(255,255,255,.2)); --sl-fill: var(--card-strong, rgba(255,255,255,.92)); }
+      /* art tint (v4.6): two gradient layers that crossfade; colours are clamped per theme by npTint() so the theme's ink always reads */
+      .tint { position:absolute; inset:0; z-index:-2; border-radius:inherit; overflow:hidden; pointer-events:none; }
+      .tint i { position:absolute; inset:0; opacity:0; transition: opacity 1.2s var(--ease-out); }
+      .tint i.lit { opacity: var(--np-tint, .88); }
+      @media (prefers-reduced-motion: reduce) { .tint i { transition-duration: .4s; } }
       .cap { display:flex; align-items:center; gap:7px; min-width:0; height: 20px; }
       .cap ha-icon { --mdc-icon-size: 17px; color: var(--spotify, #1ed760); flex-shrink:0; }
+      .glass.tinted.lt .cap ha-icon { color: var(--card-fg-2); } /* the brand green is ~2.5:1 on a pale tint: use the secondary ink for the glyph */
       .cap .hl { flex-shrink:0; }
       /* the device it's playing on, right-aligned in sentence case (widgets: source at the top trailing corner) */
       .cap .on { flex:1; min-width:0; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform:none; letter-spacing:0; font-weight: 500; font-size: 15px; }
-      .top { display:flex; gap: 22px; margin-top: 16px; align-items:flex-end; }
-      .art { width: 236px; height: 236px; flex-shrink:0; border-radius: 16px; position:relative; overflow:hidden; background: var(--card-fill-2, rgba(255,255,255,.12));
+      .top { display:flex; gap: 20px; margin-top: 16px; align-items:center; }
+      .art { width: 272px; height: 272px; flex-shrink:0; border-radius: 18px; position:relative; overflow:hidden; background: var(--card-fill-2, rgba(255,255,255,.12));
              box-shadow: 0 16px 40px rgba(0,0,0,.28); transition: transform var(--dur-smooth) var(--spring-smooth); }
       .art.paused { transform: scale(.92); }
       .art div { position:absolute; inset:0; background-size:cover; background-position:center; opacity:0; transition: opacity .8s var(--ease-out); }
       .art div.on { opacity:1; }
       .art ha-icon { position:absolute; inset:0; margin:auto; width:72px; height:72px; --mdc-icon-size: 72px; opacity:.4; }
-      .meta { flex:1; min-width:0; padding-bottom: 6px; }
-      .t { font-size: 26px; font-weight: 700; letter-spacing:-.5px; line-height:1.15; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+      .meta { flex:1; min-width:0; }
+      .t { font-size: 24px; font-weight: 700; letter-spacing:-.4px; line-height:1.15; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
       .ar { font-size: 19px; font-weight: 500; margin-top: 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .al { font-size: 15px; font-weight: 500; margin-top: 3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .al:empty { display:none; }
       .swap { animation: swap var(--dur-smooth) var(--spring-smooth); }
       @keyframes swap { from { opacity:0; transform: translateY(8px); } to { opacity:1; transform:none; } }
-      .prog { margin-top: 22px; }
-      .track { height: 6px; border-radius: 3px; background: var(--card-fill, rgba(255,255,255,.2)); overflow:hidden; }
-      .pf { height:100%; width:100%; background: var(--card-strong, rgba(255,255,255,.92)); border-radius:3px; transform-origin: 0 50%; transform: scaleX(0); transition: transform 1s linear; }
-      .times { display:flex; justify-content:space-between; font-size: 13px; font-weight: 600; margin-top: 7px; }
-      .ctl { flex:1; display:flex; align-items:center; justify-content:center; gap: 44px; }
-      .ib { width: 64px; height: 64px; border-radius: 32px; display:flex; align-items:center; justify-content:center; }
-      .ib ha-icon { --mdc-icon-size: 40px; }
+      /* progress (thin tier): 4 px at rest, 12 px while dragging; seek on release; drag only, a wiping hand never seeks. The 44 px hit area is an overlay, not layout. */
+      .prog { margin-top: 20px; }
+      .prog .sld { min-height: 0; height: 12px; }
+      .prog .sld::before { content:""; position:absolute; inset:-16px 0; }
+      .prog .sld .fl { transition: transform 1s linear; }
+      .prog .sld.drag .fl { transition: none; }
+      .times { display:flex; justify-content:space-between; font-size: 13px; font-weight: 600; margin-top: 4px; transition: color .2s var(--ease-out); }
+      .prog:has(.drag) .times { color: var(--card-fg, #fff); font-weight: 700; }
+      .ctl { flex:1; display:flex; align-items:center; justify-content:center; gap: 40px; }
+      .ib { width: var(--btn-l); height: var(--btn-l); border-radius: 28px; display:flex; align-items:center; justify-content:center; }
+      .ib ha-icon { --mdc-icon-size: 36px; }
+      .ib.play { width: 64px; height: 64px; border-radius: 32px; }
       .ib.play ha-icon { --mdc-icon-size: 52px; }
       .ib:active, .ib.down { background: var(--card-fill-2, rgba(255,255,255,.12)); }
       .ib.off { opacity:.35; pointer-events:none; }
-      .vol { display:flex; align-items:center; gap: 14px; }
+      .vol { display:flex; align-items:center; gap: 12px; }
       .vol > ha-icon { --mdc-icon-size: 22px; color: var(--muted); flex-shrink:0; }
-      .vs { flex:1; height: 44px; display:flex; align-items:center; touch-action:none; cursor:pointer; }
-      .vt { width:100%; height: 8px; border-radius: 4px; background: var(--card-fill, rgba(255,255,255,.2)); overflow:hidden; transition: transform var(--dur-snappy) var(--spring-snappy); }
-      .vs.drag .vt { transform: scaleY(1.75); }
-      .vf { height:100%; width:100%; background: var(--card-strong, rgba(255,255,255,.92)); transform-origin: 0 50%; transform: scaleX(0); transition: transform var(--dur-smooth) var(--spring-smooth); }
-      .vs.drag .vf { transition: none; }
-      /* route button: a quiet glyph button while playing (the device is named in the header); it becomes the filled,
-         prominent button only when nothing is playing, because choosing a device is then the next step (HIG Buttons, Writing) */
-      .route { width: 52px; height: 52px; border-radius: 26px; display:flex; align-items:center; justify-content:center; background: var(--card-fill-2, rgba(255,255,255,.14)); flex-shrink:0; }
-      .route ha-icon { --mdc-icon-size: 26px; }
-      .route.cta { background: var(--card-fg, #fff); color: var(--card-bg-ink, #1d1d1f); }
+      .vol .sld { flex:1; }
+      /* round buttons, two tiers: secondary 44 (list, route) and primary 56 (route when it is the next step) */
+      .rb { width: var(--btn-s); height: var(--btn-s); border-radius: 22px; display:flex; align-items:center; justify-content:center; background: var(--card-fill-2, rgba(255,255,255,.14)); flex-shrink:0; }
+      .rb ha-icon { --mdc-icon-size: 24px; }
+      /* route button: quiet while music plays (the device is named in the header); it becomes the filled, prominent button only when nothing is playing,
+         because choosing a device is then the next step (HIG Buttons, Writing) */
+      .route.cta { width: var(--btn-l); height: var(--btn-l); border-radius: 28px; background: var(--card-fg, #fff); color: var(--card-bg-ink, #1d1d1f); }
+      .route.cta ha-icon { --mdc-icon-size: 28px; }
       /* mini player (nothing playing): art, title, play, Play On in one row */
       .glass.mini { flex-direction: row; align-items: center; gap: 14px; padding: 18px 20px 18px 18px; }
-      .glass.mini .cap, .glass.mini .prog, .glass.mini [data-a=prev], .glass.mini [data-a=next], .glass.mini .vol > ha-icon, .glass.mini .vs { display:none; }
+      .glass.mini .cap, .glass.mini .prog, .glass.mini [data-a=prev], .glass.mini [data-a=next], .glass.mini .vol > ha-icon, .glass.mini .vol .sld, .glass.mini .lst, .glass.mini .al { display:none; }
       .glass.mini .top { flex: 1; min-width: 0; margin: 0; align-items: center; gap: 16px; }
-      .glass.mini .art, .glass.mini .art.paused { width: 96px; height: 96px; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,.22); transform: none; }
+      .glass.mini .art, .glass.mini .art.paused { width: 96px; height: 96px; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,.22); transform: none; cursor:pointer; }
       .glass.mini .art ha-icon { width: 40px; height: 40px; --mdc-icon-size: 40px; }
-      .glass.mini .meta { padding: 0; }
       .glass.mini .t { font-size: 20px; letter-spacing: -.3px; -webkit-line-clamp: 1; }
       .glass.mini .ar { font-size: 16px; margin-top: 3px; }
       .glass.mini .ctl { flex: 0 0 auto; gap: 0; }
       .glass.mini .vol { gap: 0; }
-      .glass.mini .bg { -webkit-mask-image: none; mask-image: none; }
       /* content crossfades while the card morphs (the glass itself scales via FLIP) */
-      .glass.morph > :not(.bg) { opacity: 0; transition: none; }
-      .glass.unmorph > :not(.bg) { transition: opacity .32s var(--ease-out) .08s; }
+      .glass.morph > :not(.tint) { opacity: 0; transition: none; }
+      .glass.unmorph > :not(.tint) { transition: opacity .32s var(--ease-out) .08s; }
     </style>
-    <div class="glass"><div class="bg"></div>
+    <div class="glass"><div class="tint"><i class="t1"></i><i class="t2"></i></div>
       <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="on"></span></div>
       <div class="top">
         <div class="art paused"><ha-icon icon="mdi:music-note"></ha-icon><div class="a1"></div><div class="a2"></div></div>
-        <div class="meta"><div class="t"></div><div class="ar muted"></div></div>
+        <div class="meta"><div class="t"></div><div class="ar muted"></div><div class="al muted"></div></div>
       </div>
-      <div class="prog"><div class="track"><div class="pf"></div></div><div class="times muted"><span class="cur"></span><span class="dur"></span></div></div>
+      <div class="prog"><div class="sld thin" role="slider" aria-label="Playback position"><div class="tr"><div class="fl"></div></div></div><div class="times muted"><span class="cur"></span><span class="dur"></span></div></div>
       <div class="ctl">
         <button class="ib press" data-a="prev" aria-label="Previous"><ha-icon icon="mdi:rewind"></ha-icon></button>
         <button class="ib play press" data-a="play" aria-label="Play or pause"><ha-icon icon="mdi:play"></ha-icon></button>
         <button class="ib press" data-a="next" aria-label="Next"><ha-icon icon="mdi:fast-forward"></ha-icon></button>
       </div>
-      <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="vs" role="slider" aria-label="Volume"><div class="vt"><div class="vf"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
-        <button class="route press" aria-label="Play on"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button></div>
+      <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="sld thin" role="slider" aria-label="Volume"><div class="tr"><div class="fl"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
+        <button class="rb lst press" aria-label="Spotify library"><ha-icon icon="mdi:playlist-music"></ha-icon></button>
+        <button class="rb route press" aria-label="Play on"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button></div>
     </div>`;
     const $ = (s) => this._root.querySelector(s);
     this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () =>
       ({ play: () => this._svc("media_play_pause"), prev: () => this._prev(), next: () => this._svc("media_next_track") })[b.dataset.a]()));
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
+    const lib = (r) => Sheet.open({ type: "spotify", entity: this._config.entity }, r);
+    $(".lst").addEventListener("click", () => { haptic(); lib($(".lst").getBoundingClientRect()); });
+    $(".art").addEventListener("click", () => { if ($(".glass").classList.contains("mini")) { haptic(); lib($(".art").getBoundingClientRect()); } });
     Stage.media = this; Stage.mode = null; Stage.orig = null; // a rebuilt dashboard has a new grid element
     this._vol = 0;
-    const showVol = (v) => { this._vol = v; $(".vf").style.transform = `scaleX(${v / 100})`; };
+    const showVol = (v) => { this._vol = v; $(".vol .fl").style.transform = `scaleX(${v / 100})`; };
     this._showVol = showVol;
-    bindSlider($(".vs"), { axis: "x", get: () => this._vol, onInput: (v) => { this._vdrag = true; showVol(v); },
+    bindSlider($(".vol .sld"), { axis: "x", get: () => this._vol, onInput: (v) => { this._vdrag = true; showVol(v); },
       onCommit: (v, final) => { if (final) { this._vdrag = false; this._vlock = Date.now() + 2500; } this._hass.callService("media_player", "volume_set", { entity_id: this._config.entity, volume_level: v / 100 }); }, throttle: 400 });
+    // seek: the bar follows the finger, the seek is sent once on release, then the position is held (12 s) until HA reports a newer one
+    bindSlider($(".prog .sld"), { axis: "x", tap: false, throttle: Infinity, onStart: haptic, get: () => { const d = this._st?.attributes.media_duration, p = this._pos(this._st?.attributes || {}); return d && p != null ? clamp((p / d) * 100, 0, 100) : 0; },
+      onInput: (v) => { this._pdrag = true; const d = this._st?.attributes.media_duration || 0; this._showProg(d, (v / 100) * d); },
+      onCommit: (v, final) => {
+        if (!final) return;
+        this._pdrag = false;
+        const d = this._st?.attributes.media_duration;
+        if (v == null || !d) { this._progress(); return; }
+        const pos = Math.round(((v / 100) * d) * 10) / 10; haptic();
+        this._hold = { pos, at: Date.now(), until: Date.now() + 12000 };
+        this._svc("media_seek", { seek_position: pos }, () => { this._hold = null; this._flash("Spotify couldn’t do that right now"); }, true);
+        this._progress();
+      } });
   }
   flipEl() { return this._root?.querySelector(".glass"); }
   setMini(on) { this._root?.querySelector(".glass")?.classList.toggle("mini", on); }
@@ -1622,20 +1876,48 @@ class PanelMediaCard extends PanelBase {
   }
   _pos(a) {
     if (a.media_position == null) return null;
-    let p = a.media_position;
-    if (this._st?.state === "playing" && a.media_position_updated_at) p += (Date.now() - new Date(a.media_position_updated_at)) / 1000;
-    return Math.min(p, a.media_duration || p);
+    const now = Date.now(), playing = this._st?.state === "playing", dur = a.media_duration, h = this._hold, upd = a.media_position_updated_at ? new Date(a.media_position_updated_at).getTime() : 0;
+    let p = a.media_position; if (playing && upd) p += (now - upd) / 1000;
+    p = Math.min(p, dur || p);
+    if (h) { // a seek was just sent: show where it landed until HA reports a position newer than the seek (or 12 s pass), so the bar never snaps back
+      if (now > h.until || upd > h.at + 800) this._hold = null;
+      else return Math.min(h.pos + (playing ? (now - h.at) / 1000 : 0), dur || Infinity);
+    }
+    return p;
   }
   _fmt(s) { if (s == null) return "–:––"; s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
-  _progress() {
-    if (!this._built) return;
-    Stage.set(this._mode(), this._config);
-    if (!this._st) return;
-    const a = this._st.attributes, p = this._pos(a), d = a.media_duration, $ = (s) => this._root.querySelector(s);
-    $(".pf").style.transform = `scaleX(${d && p != null ? clamp(p / d, 0, 1) : 0})`;
+  _showProg(d, p) {
+    const $ = (s) => this._root.querySelector(s);
+    $(".prog .fl").style.transform = `scaleX(${d && p != null ? clamp(p / d, 0, 1) : 0})`;
     const c = this._fmt(p), du = d ? `-${this._fmt(d - (p || 0))}` : "–:––";
     if ($(".cur").textContent !== c) $(".cur").textContent = c;
     if ($(".dur").textContent !== du) $(".dur").textContent = du;
+    const sl = $(".prog .sld"); sl.setAttribute("aria-valuemin", "0"); sl.setAttribute("aria-valuemax", String(Math.round(d || 0))); sl.setAttribute("aria-valuenow", String(Math.round(p || 0)));
+    sl.setAttribute("aria-valuetext", `${c} of ${this._fmt(d)}`);
+  }
+  _progress() {
+    if (!this._built) return;
+    Stage.set(this._mode(), this._config);
+    if (!this._st || this._pdrag) return;
+    const a = this._st.attributes;
+    this._showProg(a.media_duration, this._pos(a));
+  }
+  /* tint from the art: recomputed only when the art, the theme's ink or the transparency/contrast settings change */
+  _tint() {
+    const g = this.flipEl(), $ = (s) => this._root.querySelector(s); if (!g) return;
+    const c = this._artC, hc = matchMedia("(prefers-contrast: more)").matches;
+    let sig = "off", ink = null;
+    if (c && !hc && this._art) {
+      const cs = getComputedStyle(g), fg = cssRgba(cs.getPropertyValue("--card-fg")) || [255, 255, 255, 1], f2 = cssRgba(cs.getPropertyValue("--card-fg-2")) || [fg[0], fg[1], fg[2], 0.7];
+      ink = { dark: relLum(fg) > 0.5, fg, a2: f2[3], alpha: matchMedia("(prefers-reduced-transparency: reduce)").matches ? 1 : 0.88 };
+      sig = `${this._artK}|${ink.dark}|${ink.alpha}`;
+    }
+    if (sig === this._tsig) return; this._tsig = sig;
+    const on = !!ink; g.classList.toggle("tinted", on); g.classList.toggle("lt", on && !ink.dark);
+    if (!on) { $(".t1").classList.remove("lit"); $(".t2").classList.remove("lit"); return; }
+    const [c1, c2] = npTint(c, ink), nxt = this._tf ? $(".t1") : $(".t2"), prv = this._tf ? $(".t2") : $(".t1"); this._tf = !this._tf;
+    nxt.style.background = `linear-gradient(155deg, rgb(${c1}) 0%, rgb(${c2}) 100%)`; g.style.setProperty("--np-tint", String(ink.alpha));
+    nxt.classList.add("lit"); prv.classList.remove("lit");
   }
   _update() {
     if (!this._built) return;
@@ -1648,6 +1930,7 @@ class PanelMediaCard extends PanelBase {
     const hl = playing ? "Now Playing" : active ? "Paused" : "Spotify";
     if ($(".hl").textContent !== hl) $(".hl").textContent = hl;
     { const cap = active && a.source ? a.source : ""; if (this._flashPrev !== undefined) this._flashPrev = cap; else if ($(".on").textContent !== cap) $(".on").textContent = cap; }
+    if (active && a.source) SP.source(a.source);
     $(".play ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
     $(".art").classList.toggle("paused", !playing);
     for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
@@ -1657,16 +1940,26 @@ class PanelMediaCard extends PanelBase {
       this._art = art;
       const nxt = this._flip ? $(".a1") : $(".a2"), prv = this._flip ? $(".a2") : $(".a1");
       this._flip = !this._flip;
-      if (art) { const img = new Image(); img.onload = () => { if (this._art !== art) return; nxt.style.backgroundImage = `url('${art}')`; nxt.classList.add("on"); prv.classList.remove("on"); $(".bg").style.backgroundImage = `url('${art}')`; $(".bg").classList.add("show"); }; img.src = art; }
-      else { nxt.classList.remove("on"); prv.classList.remove("on"); $(".bg").classList.remove("show"); }
-    }
-    const title = active ? a.media_title || "" : "Not Playing", artist = active ? a.media_artist || "" : "Choose a speaker to start";
+      if (art) {
+        const key = artKey(art); this._artK = key;
+        const img = new Image();
+        img.onload = () => {
+          if (this._art !== art) return;
+          nxt.style.backgroundImage = `url('${art}')`; nxt.classList.add("on"); prv.classList.remove("on");
+          this._artC = ART_C.has(key) ? ART_C.get(key) : (artRemember(key, artSample(img)), ART_C.get(key));
+          this._tint();
+        };
+        img.src = art;
+      } else { nxt.classList.remove("on"); prv.classList.remove("on"); this._artC = null; this._tint(); }
+    } else if (this._artC) this._tint(); // the theme can change under the same art (sunset)
+    const title = active ? a.media_title || "" : "Not Playing", artist = active ? a.media_artist || "" : "Choose a speaker to start", album = active && a.media_album_name && a.media_album_name !== a.media_title ? a.media_album_name : "";
     if ($(".t").textContent !== title) {
-      $(".t").textContent = title; $(".ar").textContent = artist;
-      if (this._seen && !REDUCED) for (const el of [$(".t"), $(".ar")]) { el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
-    }
+      $(".t").textContent = title; $(".ar").textContent = artist; $(".al").textContent = album;
+      if (this._seen && !REDUCED) for (const el of [$(".t"), $(".ar"), $(".al")]) { el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
+    } else if ($(".al").textContent !== album) $(".al").textContent = album;
     if (!this._vdrag && !(this._vlock > Date.now())) this._showVol(Math.round((a.volume_level ?? 0) * 100));
     $(".prog").style.visibility = active ? "" : "hidden";
+    $(".prog .sld").classList.toggle("off", !(active && a.media_duration));
     this._seen = true;
     this._progress();
   }
@@ -1712,11 +2005,18 @@ const Ambient = {
         .date { font-size: 30px; font-weight: 600; letter-spacing: -.4px; margin-bottom: 14px; opacity:.92; } /* date above the time, as on the main page and the Lock Screen */
         .wx { display:flex; align-items:center; gap: 12px; font-size: 26px; font-weight: 500; margin-top: 18px; opacity:.85; }
         .wx ha-icon { --mdc-icon-size: 34px; }
-        .np { position:absolute; right: 6vw; bottom: 10vh; display:flex; align-items:center; gap: 16px; max-width: 34vw; opacity:.92; transition: opacity .8s; }
+        .np { position:absolute; right: 6vw; bottom: 10vh; display:flex; align-items:center; gap: 16px; max-width: 36vw; opacity:.92; transition: opacity .8s; animation: ndrift 340s ease-in-out infinite alternate; }
+        @keyframes ndrift { 0%{translate:0 0} 50%{translate:-1.6vw 2.2vh} 100%{translate:1vw 1vh} } /* burn-in: the static badge drifts like the face, out of phase */
+        .np .tx { min-width:0; flex:1; }
+        .np .npb { width: 64px; height: 64px; border-radius: 32px; flex-shrink:0; display:flex; align-items:center; justify-content:center; cursor:pointer; border:0; padding:0; color:inherit; font:inherit; outline:none;
+                   background: color-mix(in srgb, currentColor 18%, transparent); transition: transform var(--dur-snappy) var(--spring-snappy), background-color .35s var(--ease-out); -webkit-tap-highlight-color: transparent; }
+        .np .npb:active { transform: scale(.94); }
+        .np .npb ha-icon { --mdc-icon-size: 36px; }
         .np img { width: 76px; height: 76px; border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.35); object-fit:cover; }
         .np .t { font-size: 20px; font-weight: 700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .np .a { font-size: 16px; font-weight: 500; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        :host(.dim) .face, :host(.dim) .np { opacity:.42; }
+        :host(.dim) .face { opacity:.42; }
+        :host(.dim) .np { opacity:.6; } /* a control: a little brighter than the face */
         :host(.dim) .b { opacity:.45; }
         :host(.still) .b { animation-play-state: paused; }   /* Low Power: no continuous animation */
         /* Night (Dim at Night, dim_from–dim_until): StandBy-style deep-red monochrome. Colour fields off (black, nothing animating
@@ -1732,13 +2032,14 @@ const Ambient = {
         .ab.on { display:flex; }
         .ab .bat { font-size: 21px; }
         ${BATT_CSS}
-        @media (prefers-reduced-motion: reduce) { .b, .face { animation:none; } }
+        @media (prefers-reduced-motion: reduce) { .b, .face, .np { animation:none; } }
         @media (max-width: 900px) { .time { font-size: 200px; letter-spacing: -10px; } }
       </style>
       <div class="flow"><div class="b b1"></div><div class="b b2"></div><div class="b b3"></div><div class="b b4"></div><div class="vign"></div></div>
       <div class="face"><div class="date"><span class="dt"></span><span class="ab"><span class="pc"></span>${battGlyph()}</span></div><div class="time"></div><div class="wx"><ha-icon></ha-icon><span></span></div></div>
-      <div class="np"><img alt=""><div style="min-width:0"><div class="t"></div><div class="a"></div></div></div>`;
-      this.el.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.hide(); }, true);
+      <div class="np"><img alt=""><div class="tx"><div class="t"></div><div class="a"></div></div><button class="npb" aria-label="Play or pause"><ha-icon icon="mdi:pause"></ha-icon></button></div>`;
+      this.el.addEventListener("pointerdown", (e) => { if (e.composedPath().some((n) => n.classList?.contains("npb"))) return; /* the play/pause badge does not wake the face */ e.preventDefault(); e.stopPropagation(); this.hide(); }, true);
+      this.root.querySelector(".npb").addEventListener("click", () => { const mp = this.hass?.states[this.cfg.media]; if (!mp) return; haptic(); Media.toggle(this.cfg.media, Media.isPlaying(mp)); this.paint(); });
       const reset = () => this.kick();
       for (const ev of ["pointerdown", "keydown", "wheel"]) addEventListener(ev, reset, { capture: true, passive: true });
       setInterval(() => this.shown && this.paint(), 5000);
@@ -1781,9 +2082,15 @@ const Ambient = {
     $(".date .dt").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
     const ws = this.hass?.states[this.cfg.weather];
     if (ws) { const [ic] = wxIcon(ws.state, this.hass.states["sun.sun"]?.state === "below_horizon"); $(".wx ha-icon").setAttribute("icon", ic); $(".wx span").textContent = `${r0(ws.attributes.temperature)}° ${COND[ws.state] || ""}`; }
-    const mp = this.hass?.states[this.cfg.media], playing = mp?.state === "playing";
-    $(".np").style.opacity = playing ? "" : "0";
-    if (playing) { $(".np img").src = mp.attributes.entity_picture || ""; $(".np .t").textContent = mp.attributes.media_title || ""; $(".np .a").textContent = mp.attributes.media_artist || ""; }
+    // the badge shows while playing, and while paused for up to collapse_after (it is the only way to resume); then it hides, so a forgotten pause leaves nothing static up all night
+    const mp = this.hass?.states[this.cfg.media], playing = Media.isPlaying(mp), cap = (Stage.media?._config.collapse_after ?? 600) * 1000;
+    const vis = !!mp && (playing || mp.state === "playing" || (mp.state === "paused" && !!mp.attributes.source && Date.now() - new Date(mp.last_changed).getTime() < cap));
+    $(".np").style.opacity = vis ? "" : "0"; $(".np").style.pointerEvents = vis ? "" : "none";
+    if (vis) {
+      const src = mp.attributes.entity_picture || ""; if ($(".np img").getAttribute("src") !== src) $(".np img").src = src;
+      $(".np .t").textContent = mp.attributes.media_title || ""; $(".np .a").textContent = mp.attributes.media_artist || "";
+      const ic = playing ? "mdi:pause" : "mdi:play"; if ($(".npb ha-icon").getAttribute("icon") !== ic) $(".npb ha-icon").setAttribute("icon", ic);
+    }
   },
 };
 
@@ -1797,7 +2104,7 @@ class PanelAmbientCard extends HTMLElement {
 
 for (const [n, c] of [["panel-hero-card", PanelHeroCard], ["panel-forecast-card", PanelForecastCard], ["panel-lights-card", PanelLightsCard],
   ["panel-media-card", PanelMediaCard], ["panel-ambient-card", PanelAmbientCard]]) customElements.get(n) || customElements.define(n, c);
-window.__panel = { Sheet, Ambient, Prefs, Veil, Battery, Alert, Island, version: PANEL_VERSION };
+window.__panel = { Sheet, Ambient, Prefs, Veil, Battery, Alert, Island, Media, SP, npTint, version: PANEL_VERSION };
 window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "panel-hero-card", name: "Panel: clock & weather" }, { type: "panel-forecast-card", name: "Panel: forecast" },
