@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.8.4";
+const PANEL_VERSION = "4.8.7";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1328,14 +1328,14 @@ const BOLT = '<svg viewBox="0 0 10 16" aria-hidden="true"><path d="M6.2 0 0 9.1h
 const battGlyph = () => `<span class="bat" role="img"><span class="bb"><span class="bl"></span><span class="bt"><b></b>${BOLT}</span><span class="bt dk"><b></b>${BOLT}</span></span><span class="bn"></span></span>`;
 const BATT_CSS = `
   .bat { display:inline-flex; align-items:center; gap:.07em; --bf: currentColor; line-height:0; flex-shrink:0; }
-  .bat .bb { position:relative; width:2.3em; height:1.12em; border-radius:.36em; overflow:hidden; background: color-mix(in srgb, currentColor 38%, transparent); }
+  .bat .bb { position:relative; width:2.05em; height:.92em; border-radius:.3em; overflow:hidden; background: color-mix(in srgb, currentColor 38%, transparent); }
   .bat .bl { position:absolute; left:0; top:0; bottom:0; width: calc(100% * var(--lv, 1)); background: var(--bf); transition: width .6s var(--ease-out), background-color .4s var(--ease-out); }
   .bat .bt { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:.04em; color: currentColor;
-             font-size:.8em; font-weight:700; letter-spacing:-.03em; line-height:1; font-feature-settings: "tnum" 1; }
+             font-size:.7em; font-weight:650; letter-spacing:-.02em; line-height:1; font-feature-settings: "tnum" 1; }
   .bat .bt.dk { color: rgba(0,0,0,.82); clip-path: inset(0 calc(100% - 100% * var(--lv, 1)) 0 0); transition: clip-path .6s var(--ease-out); }
   .bat .bt b { font-weight:inherit; }
-  .bat .bn { width:.12em; height:.38em; margin-left:.06em; border-radius: 0 .12em .12em 0; background: currentColor; opacity:.38; }
-  .bat svg { height:.82em; fill: currentColor; display:none; }
+  .bat .bn { width:.1em; height:.32em; margin-left:.05em; border-radius: 0 .12em .12em 0; background: currentColor; opacity:.38; }
+  .bat svg { height:.78em; fill: currentColor; display:none; }
   .bat.chg svg { display:block; }
   .bat { --bf: currentColor; } .bat.chg { --bf: #30d158; } .bat.lp { --bf: #ffd60a; } .bat.red { --bf: #ff453a; }
 `;
@@ -1683,7 +1683,7 @@ class PanelLightsCard extends PanelBase {
       .hd .t { font-size: 22px; font-weight: 700; letter-spacing: -.4px; }
       .hd ha-icon { --mdc-icon-size: 26px; opacity: .6; margin-top: 1px; }
       .hd .s { font-size: 17px; font-weight: 500; margin-left: 8px; }
-      .grid { flex: 0 0 auto; display:grid; grid-template-columns: repeat(${Math.min(L.length, this._config.columns || 2)}, 1fr); gap: 14px; }
+      .grid { flex: 0 0 auto; display:grid; grid-template-columns: repeat(${Math.min(L.length, this._config.columns || 2)}, 1fr); gap: 27px; } /* v4.8.6: = the visible column gutter (grid-gap 18 + layout-card card margins ~ 27 px), so the tile split matches the page rhythm */
       .lamp { height: var(--tile-h, 136px); } /* v4.7: fixed size, never stretched (Home tiles); 136 = the 190 px lights row minus the header */
     </style>
     <div class="wrap"><button class="hd press" aria-label="Lights and scenes"><span class="t">Lights</span><ha-icon icon="mdi:chevron-right"></ha-icon><span class="s muted"></span></button>

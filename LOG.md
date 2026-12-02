@@ -660,3 +660,11 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **Idle face:** the battery (number + glyph) is removed, including the night-red rules.
 - **Verified:** deployed. With `dumpsys battery unplug` the date row shows "80" inside the glyph (screenshot checked), then `dumpsys battery reset`.
 - **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
+
+## Phase 13.1 — slimmer battery, alignment pass (v4.8.7) — 2026-12-02
+- **Battery glyph** was too thick (21 px tall, ~75 % of the date's cap height). Now 2.05 × .92 em (39 × 17 px at 19 px), radius .3 em, digits .7 em / 650, nub .1 × .32 em.
+- **Alignment check** (tablet screenshots, 1.5 px per CSS px):
+  - Date row: the battery, the date's caps and ⋯ share a centre line (±1 px). The date is centred over the clock; ⋯'s right edge = the weather card's right edge; the outer margins are 48 px on both sides; the media card's content edges line up (header, art, progress, transport).
+  - **Fixed:** the gap between the two lamp tiles was 14 px (21 phys) against a visible column gutter of ~27 px (41 phys: grid-gap 18 + layout-card margins). It is now 27 px, measured at 42 phys.
+  - Left as is: the date row's centre sits 6 px above the "Now Playing" header row's centre, so that ⋯'s top lines up with the media card's top edge. The "Lights ›" header is inset 6 px (its pill hit area).
+- **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
