@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.9.3";
+const PANEL_VERSION = "4.9.4";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1147,7 +1147,10 @@ const Pages = {
           await Panel.hass.callService("media_player", "select_source", { entity_id: ent, source: src }, undefined, false);
           if (!(await until(() => feat(state(), MPF.PLAY_MEDIA), 9000))) throw new Error("no session");
         }
-        await Panel.hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: it.id, media_content_type: it.type }, undefined, false);
+        // a single track plays inside its album (custom_components/panel_spotify), so Next continues the album instead of stopping;
+        // Spotify can't start a song radio for remote controls (v4.9.4)
+        if (/^spotify:track:/.test(it.id) && Panel.hass.services.panel_spotify?.play_in_album) await Panel.hass.callService("panel_spotify", "play_in_album", { track: it.id }, undefined, false);
+        else await Panel.hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: it.id, media_content_type: it.type }, undefined, false);
         SP.remember(it, /playlist|album/.test(it.type)); Media.refreshSoon(ent);
         if (alive) Sheet.close();
       } catch (e) { console.warn("panel: spotify play", e); if (alive) note("Open Spotify on a device, then try again."); }

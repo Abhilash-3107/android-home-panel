@@ -23,7 +23,7 @@ frontend:
   themes: !include_dir_merge_named themes
   extra_module_url:
     - /local/community/lovelace-card-mod/card-mod.js
-    - /local/panel/panel.js?v=4.9.3
+    - /local/panel/panel.js?v=4.9.4
 
 lovelace:
   dashboards:
@@ -37,3 +37,6 @@ lovelace:
 automation: !include automations.yaml
 script: !include scripts.yaml
 scene: !include scenes.yaml
+
+# tablet-panel: panel_spotify.play_in_album (custom_components/panel_spotify)
+panel_spotify:

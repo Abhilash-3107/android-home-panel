@@ -684,3 +684,11 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - Fix: removed the second (clipped) text layer; the digits (and charging bolt) are always dark ink, the empty track is lighter (38 % → 52 % white) so dark digits read over both halves, as iOS dark mode. Tip opacity matched.
 - Verified: screenshot at 66 % on battery, digits solid and legible.
 - Undo: revert this commit, redeploy.
+
+## Phase 14.2 — panel-picked songs play inside their album (v4.9.4, 2026-12-02)
+- Owner: Next after picking a song from the panel's Recently Played gave no song; in the Spotify app the same goes into that song's radio.
+- Findings: Spotify's Web API has no radio/station/autoplay command (Start/Resume Playback takes only album/artist/playlist contexts or track URIs; `spotify:station:`/`spotify:radio:` URIs are accepted and silently ignored; Recommendations and Spotify-owned playlists are restricted for new apps since 2024-11-27). The Mac app's Autoplay was off; with it on, Next at the end of an app-started album goes into radio (owner confirmed). Songs started through HA did not autoplay in tests.
+- Owner chose option 1: a song picked on the panel plays inside its album, so Next continues the album.
+- New: `custom_components/panel_spotify` (service `panel_spotify.play_in_album {track}`) uses the Spotify integration's own client: looks up the track's album, starts the album at that track (`offset`), falls back to the track alone. Loaded by `panel_spotify:` in configuration.yaml. panel.js uses it for `spotify:track:` items when the service exists.
+- Verified: service registered after restart; call returns OK with no log errors. Not yet confirmed end-to-end: the one test overlapped the owner using Spotify (and its final pause paused the owner's music).
+- Undo: revert this commit, remove `custom_components/panel_spotify` from the tablet config dir, redeploy.

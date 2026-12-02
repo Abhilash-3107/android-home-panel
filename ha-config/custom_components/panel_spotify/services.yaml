@@ -1,0 +1,7 @@
+play_in_album:
+  fields:
+    track:
+      required: true
+      example: "spotify:track:3Y4rUyw7XBCK6hGHCOt6rp"
+      selector:
+        text:
