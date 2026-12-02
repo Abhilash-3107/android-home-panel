@@ -22,7 +22,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.1.0";
+const PANEL_VERSION = "4.1.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -595,7 +595,7 @@ const Pages = {
     const paint = () => {
       if (hourly) {
         const H = hourly.filter((f) => new Date(f.datetime) > Date.now() - 3600e3).slice(0, 24), s = JSON.stringify(H.map((f) => [f.datetime, f.condition, f.temperature, f.precipitation_probability]));
-        if (s !== sigH) { sigH = s; $(".hscroll").innerHTML = H.map((f, i) => { const [ic, col] = wxIcon(f.condition, night(new Date(f.datetime))), pp = f.precipitation_probability;
+        if (s !== sigH) { sigH = s; $(".hscroll").innerHTML = H.map((f, i) => { const [ic, col] = wxIcon(f.condition === "clear-night" ? "sunny" : f.condition, night(new Date(f.datetime))), pp = f.precipitation_probability;
           return `<div class="hc"><div class="l">${hourName(f.datetime, i, h24)}</div><ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="p">${pp >= 20 ? pp + "%" : ""}</div><div class="t">${r0(f.temperature)}°</div></div>`; }).join(""); }
       }
       if (daily?.length) {
@@ -1082,7 +1082,7 @@ class PanelForecastCard extends PanelBase {
     if (sigH !== this._sigH && H.length) {
       this._sigH = sigH;
       this._root.querySelector(".hours").innerHTML = H.map((f, i) => {
-        const dt = new Date(f.datetime), [ic, col] = wxIcon(f.condition, night(dt)), pp = f.precipitation_probability;
+        const dt = new Date(f.datetime), [ic, col] = wxIcon(f.condition === "clear-night" ? "sunny" : f.condition, night(dt)), pp = f.precipitation_probability;
         return `<div class="hcol"><div class="hcl muted">${hourName(f.datetime, i, this._config.hour24)}</div><ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="pp">${pp >= 20 ? pp + "%" : ""}</div><div class="ht">${r0(f.temperature)}°</div></div>`;
       }).join("");
     }

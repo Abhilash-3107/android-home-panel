@@ -523,3 +523,10 @@ Files: `www/panel/panel.js` (v4.1.0), `configuration.yaml` (`?v=4.1.0`), `dashbo
 
 ### Undo
 `git revert` this commit (v4.0.3 = commit f77ae21; v3.2.1 = tag `panel-v3.2.1`), then `tools/deploy-config restart`.
+
+## Phase 5.2 — find the tablet by MAC; real sunset for hourly icons (v4.1.1) — 2026-12-02
+- **Why:** the tablet looked "offline" for hours. It wasn't: after a Wi-Fi reconnect at 05:29 the Deco gave it 192.168.1.109 despite the .112 reservation (MAC unchanged, xx:xx:xx:xx:xx:xx; not MAC randomisation). Every tool hard-coded .112.
+- **New `tools/panel-ip`:** prints the current IP — `$PANEL_IP` → cached `.panel_ip` (gitignored) → USB adb `wlan0` → reserved .112 → LAN scan + ARP match on the MAC (~4 s). `tools/ha`, `tools/ha_ws.py`, `tools/adb-target` use it; `HA_URL` / `HA_WS` / `PANEL_ADB_WIFI` still override. Skills updated.
+- **Owner action:** delete + re-add the Deco reservation and reboot the main Deco so it hands out .112 again (tools work either way).
+- **Weather:** met.no labels the 17:00 IST hour `clear-night` though Mumbai sunset is ~17:59, so 5 pm showed a moon. Hourly icons now treat `clear-night` as `sunny` and decide day/night from `sun.sun` (sheet + card). Verified on the tablet: 5 pm sun, 6 pm moon. Also seen: full-size player expands when Spotify is paused/playing (light theme).
+- **Undo:** `git revert <this commit>` then `tools/deploy-config restart`.
