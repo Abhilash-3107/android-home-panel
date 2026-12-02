@@ -7,7 +7,7 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 
 ## 1. Hierarchy: a calm main page, details one level deeper
 - **The main page shows only things you glance at or tap once.** That means date + clock (on the wallpaper), one weather widget, Now Playing, and the lamps (tap = on/off).
-- **Each topic lives in one place** (HIG Layout: group related items). All weather is in the weather widget (location, temperature, condition, H/L, hourly, next 4 days; today's range is in the header, so the list starts tomorrow).
+- **Each topic lives in one place** (HIG Layout: group related items). All weather is in the weather widget (location, big temperature, condition glyph, an AQI line, then three day rows: Today and the next 2; Today's bar carries the *now* dot, see §5). The hourly strip is in the Weather sheet only: from a metre away the widget shows fewer details in larger type (HIG Widgets).
   Tapping the widget opens the **Weather sheet** (24 h, every day the source gives, humidity, wind, UV and pressure), as a widget opens its app (HIG Widgets, Charting data).
   Everything else is progressive disclosure, as on HomeView ("shows more information as you move closer") and in the Home app (category → accessory → control).
 - **The main page has two layouts (v4.1).** While music plays, Now Playing is the big card. When nothing plays (idle, off, no device, or paused > 10 min), it collapses to a **mini player** (art, title, play, Play On) and the **lamp tiles take the freed height**, becoming tall tiles with a 64 px icon, 24 px name and a thicker brightness bar.
@@ -19,6 +19,7 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 - **Media device choice** sits behind a route button next to the volume slider. HIG Sliders says a volume view *includes the control for the audio output device*, so there's no chip row on the main page.
 
 ## 2. Sheets
+- **A sheet is as tall as its content** (HIG Sheets: a size appropriate for the content), up to the window height minus 48 px, then the page scrolls. Pages declare no height: `Sheet._fit()` measures header + page content (ResizeObserver) and sets `--sh-h`; it animates with `--spring-smooth` on push/back and when content changes while open, never during the zoom-in. Keep page content in normal flow (no `height:100%`).
 - Use a centred form sheet (about 600 wide) over a **dimmed** background (35 % black). Don't put a full-screen blur behind it: HIG prefers the page/form sheet "centered on a dimmed background", and a full-screen blur is also expensive.
 - Show **one sheet at a time.** Going deeper (Lights → Colour Lamp) pushes a page *inside* the sheet with a Back chevron, and never stacks a second sheet.
 - Close by **swiping down** (it follows the finger, and velocity decides), tapping the dimmed area, the leading ✕ button, or Esc. HIG puts Close on the leading edge and says to support swipe-to-dismiss. Sheets are brief and occasional.
@@ -68,6 +69,9 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 - **Copy:** Title Case for titles, buttons, segments, list rows, scene names and alert titles. Sentence case for status, footers, messages and errors (iOS convention, HIG Writing: one style per element type).
   Don't repeat information (the lamp sheet's subtitle is blank when the big value already says "Off").
 - **Loading:** show skeleton shapes (`--card-fill`) for content that's still connecting. Never leave a blank card (HIG Loading, Widgets placeholders).
+- **Reserve space for data that may be missing** (v4.4): the AQI line is a fixed 30 px slot with three states that crossfade by opacity (skeleton for the first 15 s, then the value, else a quiet "AQI unavailable"), so nothing below it ever shifts. A value that flips to unavailable is held 2 min, never longer.
+- **Now dot** (v4.4, Apple Weather): on Today's range bar a 14 px white dot sits at the current temperature, positioned inside the day's fill and clamped to it, with a 2 px dark ring (`--wx-dot-ring`, in both themes) so it stays visible on the bright part of the gradient (ring ≥ 3:1 against the gradient). Only on the Today row, in the card and the sheet.
+- **Clock area** (v4.4, Lock Screen composition): date and clock are centred in the left column; the battery + ⋯ cluster stays in the right third of the date row. Checked at 10:58 and 1:11 with the longest date ("Wednesday 30 September", 33 px clear of the battery cluster), landscape and portrait.
 
 ## 6. Ambient and burn-in
 - **Pixel shift** is a discrete ±3 px move of the whole page every 3 min with a smooth spring. It is not a continuous animation, which would re-rasterise the glass every frame.

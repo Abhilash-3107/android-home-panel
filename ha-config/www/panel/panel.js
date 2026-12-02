@@ -2,7 +2,8 @@
  * Home panel frontend module v3 — Apple-grade wall panel (loaded via frontend.extra_module_url). Rules: ~/Projects/tablet-panel/DESIGN.md
  *
  *  custom:panel-hero-card      date + clock (rolling digits) on the wallpaper; ⋯ / long-press clock = Settings sheet
- *  custom:panel-forecast-card  weather widget: now (location, temp, condition, H/L) + hourly + next days; tap = Weather sheet
+ *  custom:panel-forecast-card  weather widget: now (location, temp, glyph, AQI slot) + Today and the next 2 days with a "now" dot; tap = Weather sheet (hourly, 10 days)
+ *  v4.4: sheets size to their content (no `h:`), date + clock centred (Lock Screen), AQI slot reserved, now-dot on Today's range bar.
  *
  * v4 (Phase 5, HIG polish — docs/HIG-AUDIT.md): light appearance = light glass + dark ink via --card-* tokens,
  * weather consolidated into one widget, quiet route button, consistent filled icons, skeleton loading,
@@ -22,7 +23,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.3.1";
+const PANEL_VERSION = "4.4.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -83,6 +84,34 @@ const COND = { "clear-night": "Clear", cloudy: "Cloudy", exceptional: "Alert", f
 const AQI_CATS = [[50, "Good", "#34c759"], [100, "Satisfactory", "#a3d65c"], [200, "Moderate", "#ffd60a"], [300, "Poor", "#ff9f0a"], [400, "Very Poor", "#ff453a"], [500, "Severe", "#b0263a"]];
 const aqiCat = (v) => { const i = AQI_CATS.findIndex((c) => v <= c[0]); return i < 0 ? 5 : i; };
 const aqiOf = (hass, ent) => { const st = ent && hass.states[ent]; if (!st || st.state === "" || isNaN(+st.state)) return null; const v = Math.round(+st.state), i = aqiCat(v); return { v, i, name: AQI_CATS[i][1], col: AQI_CATS[i][2], a: st.attributes }; };
+/* AQI as a reserved slot with three states (v4.4): value | loading (skeleton, first 15 s after page load) | unavailable.
+   A value that flips to unavailable is held for 2 min (one failed poll must not flash), never for hours. Shared by the card and the sheet. */
+const AQT = new Map();
+function aqiState(hass, ent) {
+  let t = AQT.get(ent); if (!t) AQT.set(ent, t = { t0: Date.now(), good: null, at: 0 });
+  const q = aqiOf(hass, ent), now = Date.now();
+  if (q) { t.good = q; t.at = now; return { mode: "value", q, wait: 0 }; }
+  if (t.good && now - t.at < 120000) return { mode: "value", q: t.good, wait: t.at + 120000 - now };
+  if (!t.good && now - t.t0 < 15000) return { mode: "loading", q: null, wait: t.t0 + 15000 - now };
+  return { mode: "unavailable", q: null, wait: 0, station: t.good?.a.station };
+}
+/* "now" dot on Today's range bar (Apple Weather): white dot at the current temperature, dark ring carries the contrast */
+const NOWDOT_CSS = `
+  .nd { position:absolute; top:50%; left:0; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; background:#fff; pointer-events:none;
+        box-shadow: 0 0 0 2px var(--wx-dot-ring, rgba(0,0,0,.45)), 0 1px 4px rgba(0,0,0,.35); opacity:0; transition: opacity .35s var(--ease-out); }
+  .nd.on { opacity:1; }`;
+/* position of the dot as a % of the track: inside the day's fill, at (now - low) / (high - low), clamped */
+const nowDot = (cur, l, t, lo, span) => {
+  if (cur == null || isNaN(cur) || !(t > l)) return null;
+  const fl = ((l - lo) / span) * 100, fw = Math.max(6, ((t - l) / span) * 100);
+  return fl + fw * clamp((cur - l) / (t - l), 0, 1);
+};
+function placeDot(root, cur) { // root = element that holds the Today row's <b class="nd" data-l data-t data-lo data-span>
+  const n = root.querySelector(".nd"); if (!n) return;
+  const v = nowDot(cur, +n.dataset.l, +n.dataset.t, +n.dataset.lo, +n.dataset.span);
+  if (v == null) { n.classList.remove("on"); return; }
+  n.style.left = `${v}%`; if (!n.classList.contains("on")) requestAnimationFrame(() => n.classList.add("on"));
+}
 const wxIcon = (c, night) => (night && c === "partlycloudy" ? ["mdi:weather-night-partly-cloudy", wxc("moon")] : night && c === "sunny" ? WX["clear-night"] : WX[c] || WX.cloudy);
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const uvLabel = (u) => (u == null ? "" : u < 3 ? "Low" : u < 6 ? "Moderate" : u < 8 ? "High" : u < 11 ? "Very High" : "Extreme");
@@ -354,7 +383,7 @@ const SHEET_CSS = `
   .dim { position:absolute; inset:0; background: rgba(0,0,0,.35); opacity:0; transition: opacity .35s var(--ease-out); }
   :host(.open) { pointer-events:auto; }
   :host(.open) .dim { opacity:1; }
-  .sheet { position:absolute; left:50%; top:50%; width: 600px; height: min(var(--sh-h, 600px), calc(100vh - 48px)); max-width: calc(100vw - 32px);
+  .sheet { position:absolute; left:50%; top:50%; width: 600px; height: var(--sh-h, 600px); max-height: calc(100vh - 48px); max-width: calc(100vw - 32px);
            translate: -50% -50%; box-sizing:border-box; border-radius: 34px; overflow:hidden; display:flex; flex-direction:column;
            background: var(--sh-bg); backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
            box-shadow: inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 30px 80px rgba(0,0,0,.35);
@@ -362,6 +391,7 @@ const SHEET_CSS = `
            transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out), height var(--dur-smooth) var(--spring-smooth); will-change: transform; }
   :host(.open) .sheet { opacity:1; transform: translate(0, var(--dy, 0px)) scale(1); }
   .sheet.drag { transition: none; }
+  .sheet.nh { transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out); } /* no height animation while the sheet is zooming in */
   .grab { position:absolute; top: 7px; left: 50%; width: 40px; height: 5px; margin-left:-20px; border-radius: 3px; background: var(--sh-fg-3); }
   header { flex-shrink:0; height: 76px; display:grid; grid-template-columns: 64px 1fr 64px; align-items:center; padding: 6px 14px 0; touch-action:none; }
   .lead { width: 48px; height: 48px; border-radius: 24px; background: var(--sh-fill); display:flex; align-items:center; justify-content:center; }
@@ -371,6 +401,7 @@ const SHEET_CSS = `
   .page { position:absolute; inset:0; overflow-y:auto; overscroll-behavior: contain; padding: 4px 28px 28px; box-sizing:border-box;
           transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); scrollbar-width:none; }
   .page::-webkit-scrollbar { display:none; }
+  .pc { display:flow-root; } /* in normal flow, so its height is the content's true height (Sheet._fit measures it) */
   .page.right { transform: translateX(100%); }
   .page.left { transform: translateX(-28%); opacity: 0; }
   .sub { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); text-align:center; margin: -6px 0 18px; }
@@ -462,8 +493,9 @@ const SHEET_CSS = `
   .dr + .dr::before { content:""; position:absolute; top:0; left:0; right:0; height:1px; background: var(--sh-sep); transform: scaleY(.5); }
   .dr .n { font-size: 17px; font-weight: 600; } .dr ha-icon { --mdc-icon-size: 26px; }
   .dr .lo { font-size: 17px; font-weight: 600; color: var(--sh-fg-2); text-align:right; } .dr .hi { font-size: 17px; font-weight: 600; }
-  .rbar { position:relative; height: 6px; border-radius: 3px; background: var(--sh-fill); overflow:hidden; }
-  .rbar i { position:absolute; top:0; bottom:0; border-radius: 3px; background: var(--wx-range, linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c)); }
+  .rbar { position:relative; height: 8px; border-radius: 4px; background: var(--sh-fill); }
+  .rbar i { position:absolute; top:0; bottom:0; border-radius: 4px; background: var(--wx-range, linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c)); }
+  ${NOWDOT_CSS}
   .tiles { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .tile { background: var(--sh-group); border-radius: 20px; padding: 14px 18px 16px; }
   .tile .k { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--sh-fg-2); display:flex; align-items:center; gap: 6px; }
@@ -477,6 +509,7 @@ const SHEET_CSS = `
            background: linear-gradient(90deg, #34c759, #a3d65c 25%, #ffd60a 42%, #ff9f0a 58%, #ff453a 75%, #b0263a); }
   .aqbar i { position:absolute; top:50%; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2.5px var(--sh-group), 0 1px 4px rgba(0,0,0,.3);
              transform: translate(-50%, -50%); transition: left var(--dur-smooth) var(--spring-smooth); }
+  .aqld, .aqun { display:none; }
   .aqs { font-size: 15px; font-weight: 500; color: var(--sh-fg-2); line-height: 1.45; }
   @media (prefers-reduced-transparency: reduce) { .sheet { background: var(--panel-sheet-solid, #1c1c1e); backdrop-filter:none; -webkit-backdrop-filter:none; } }
   @media (prefers-reduced-motion: reduce) {
@@ -507,7 +540,7 @@ const Pages = {
       if (state !== "on") return true;
       return (bri == null || Math.abs(briPct(st) - bri) <= 4) && (k == null || (st.attributes.color_mode === "color_temp" && Math.abs(st.attributes.color_temp_kelvin - k) <= 200));
     });
-    return { title: "Lights", h: 120 + 112 + 44 + (p.lights || []).length * 100 + 40 + 76, el, sync(hass) {
+    return { title: "Lights", el, sync(hass) {
       tiles.forEach((t) => t.update(hass));
       const n = (p.lights || []).filter((l) => hass.states[l.entity]?.state === "on").length;
       el.querySelector(".sub").textContent = n ? `${n} ${n === 1 ? "Light" : "Lights"} On` : "All Off";
@@ -542,7 +575,7 @@ const Pages = {
     el.querySelectorAll("[data-k]").forEach((b) => b.addEventListener("click", () => { haptic(); call("turn_on", { color_temp_kelvin: +b.dataset.k }); }));
     el.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => { haptic(); call("turn_on", { rgb_color: b.dataset.c.split(",").map(Number) }); }));
     $(".pw").addEventListener("click", () => { haptic(); call("toggle"); });
-    return { title: p.name || a.friendly_name, h: 620, el, sync(hass) {
+    return { title: p.name || a.friendly_name, el, sync(hass) {
       const st = hass.states[p.entity]; if (!st) return;
       const on = st.state === "on", sa = st.attributes;
       // the big value already says "Off": the subtitle only adds information (white temperature / colour / no response)
@@ -610,7 +643,7 @@ const Pages = {
     el.querySelector("[data-a=preview]").addEventListener("click", () => { Sheet.close(); setTimeout(() => Ambient.show(true), 350); });
     // v4.1: the "More" row is gone until More has real content (it may return as a sheet); /dashboard-panel/more still works by URL.
     paintIdle(); paintSw();
-    return { title: "Settings", h: hasBL ? 790 : 590, el, sync(hass) {
+    return { title: "Settings", el, sync(hass) {
       const st = hass.states[ent];
       el.querySelector(".app").style.opacity = st ? "" : ".4";
       if (st) el.querySelector(".app").style.setProperty("--i", Math.max(0, APP.indexOf(st.state)));
@@ -625,7 +658,10 @@ const Pages = {
     el.innerHTML = `<div class="wnow"><div class="tp"></div><div class="cd"></div><div class="hl"></div></div>
       <div class="sec">Hourly Forecast</div><div class="wcard" style="padding:14px 0"><div class="hscroll">${'<div class="hc"><div class="sk" style="width:40px;height:96px"></div></div>'.repeat(8)}</div></div>
       <div class="sec dsec">Daily Forecast</div><div class="wcard days">${'<div class="dr"><div class="sk" style="height:14px;grid-column:1/-1"></div></div>'.repeat(5)}</div>
-      ${p.aqi ? `<div class="aqw"><div class="sec">Air Quality</div><div class="wcard"><div class="aqh"><span class="aqv"></span><span class="aqk"></span></div><div class="aqbar"><i></i></div><div class="aqs"></div></div></div>` : ""}
+      ${p.aqi ? `<div class="aqw"><div class="sec">Air Quality</div><div class="wcard">
+        <div class="aqval"><div class="aqh"><span class="aqv"></span><span class="aqk"></span></div><div class="aqbar"><i></i></div><div class="aqs"></div></div>
+        <div class="aqld"><div class="sk" style="width:150px;height:34px"></div><div class="sk" style="height:6px;margin:12px 0 14px;border-radius:3px"></div><div class="sk" style="height:14px;width:90%"></div></div>
+        <div class="aqs aqun"></div></div></div>` : ""}
       <div class="sec">Conditions</div><div class="tiles"></div>
       <div class="attr"></div>`;
     const $ = (s) => el.querySelector(s);
@@ -643,18 +679,20 @@ const Pages = {
           const lo = Math.min(...D.map((d) => d.templow ?? d.temperature)), hi = Math.max(...D.map((d) => d.temperature)), span = Math.max(1, hi - lo);
           $(".days").innerHTML = D.map((d, i) => { const [ic, col] = wxIcon(d.condition === "clear-night" ? "sunny" : d.condition, false), l = d.templow ?? d.temperature, t = d.temperature;
             return `<div class="dr"><div class="n">${dayName(d.datetime, i)}</div><ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="lo">${r0(l)}°</div>
-              <div class="rbar"><i style="left:${((l - lo) / span) * 100}%;width:${Math.max(6, ((t - l) / span) * 100)}%"></i></div><div class="hi">${r0(t)}°</div></div>`; }).join(""); }
+              <div class="rbar"><i style="left:${((l - lo) / span) * 100}%;width:${Math.max(6, ((t - l) / span) * 100)}%"></i>${dayName(d.datetime, i) === "Today" ? `<b class="nd" data-l="${l}" data-t="${t}" data-lo="${lo}" data-span="${span}"></b>` : ""}</div><div class="hi">${r0(t)}°</div></div>`; }).join("");
+          placeDot($(".days"), Panel.hass.states[p.weather]?.attributes.temperature); }
       }
     };
     let sync0 = () => {}; // cached forecasts call back synchronously, before pg exists
     const u1 = subscribeForecast(Panel.hass, p.weather, "hourly", (d) => { hourly = d; paint(); });
     const u2 = subscribeForecast(Panel.hass, p.weather, "daily", (d) => { daily = d; paint(); sync0(); });
-    const pg = { title: p.location || "Weather", h: p.aqi ? 940 : 752, el, destroy() { u1(); u2(); }, sync(hass) {
+    const pg = { title: p.location || "Weather", el, destroy() { u1(); u2(); clearTimeout(pg._aqt); }, sync(hass) {
       const ws = hass.states[p.weather]; if (!ws) return;
       const a = ws.attributes, t = daily?.[0];
       $(".tp").textContent = `${r0(a.temperature)}°`;
       $(".cd").textContent = COND[ws.state] || ws.state;
       $(".hl").textContent = t ? `H:${r0(t.temperature)}°  L:${r0(t.templow)}°` : "";
+      placeDot($(".days"), a.temperature);
       const wind = a.wind_speed != null ? `${r0(a.wind_speed)} ${a.wind_speed_unit || ""}` : "–";
       const tiles = [
         ["mdi:water-percent", "Humidity", a.humidity != null ? `${r0(a.humidity)}%` : "–", a.dew_point != null ? `Dew point ${r0(a.dew_point)}°` : ""],
@@ -664,14 +702,17 @@ const Pages = {
       ];
       const s = JSON.stringify(tiles);
       if (s !== pg._s) { pg._s = s; $(".tiles").innerHTML = tiles.map(([ic, k, v, sub]) => `<div class="tile"><div class="k"><ha-icon icon="${ic}"></ha-icon>${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(sub)}</div></div>`).join(""); }
-      if (p.aqi) { // India AQI: value, category, position on the CPCB scale (6 equal bands), main pollutant, PM in µg/m³, station
-        const q = aqiOf(hass, p.aqi), w = $(".aqw"); w.style.display = q ? "" : "none";
+      if (p.aqi) { // India AQI: value, category, position on the CPCB scale (6 equal bands), main pollutant, PM in µg/m³, station. Section always present (loading / unavailable states)
+        const st = aqiState(hass, p.aqi), q = st.q, show = (c, on) => ($(c).style.display = on ? "" : "none");
+        show(".aqval", st.mode === "value"); show(".aqld", st.mode === "loading"); show(".aqun", st.mode === "unavailable");
+        clearTimeout(pg._aqt); if (st.wait) pg._aqt = setTimeout(() => pg.sync(Panel.hass), st.wait + 50);
+        if (st.mode === "unavailable") $(".aqun").textContent = `No reading from the ${st.station || "nearest"} station right now.`;
         if (q) { const lo = q.i ? AQI_CATS[q.i - 1][0] : 0, f = (q.i + clamp((q.v - lo) / (AQI_CATS[q.i][0] - lo), 0, 1)) / 6;
           $(".aqv").textContent = q.v; $(".aqk").textContent = q.name; $(".aqk").style.color = q.col; $(".aqbar i").style.left = `${f * 100}%`;
           const pm = (k) => (isNaN(+q.a[k]) ? null : Math.round(+q.a[k]));
           $(".aqs").textContent = `${q.a.dominant || "PM2.5"} is the main pollutant now. PM2.5 ${pm("pm25") ?? "–"} µg/m³ · PM10 ${pm("pm10") ?? "–"} µg/m³. India AQI from the ${q.a.station || "nearest"} station, updated hourly.`; }
       }
-      const at = (a.attribution || "").replace(/^Weather forecast from /, "Data: ").replace(/, delivered by .*$/, "") + (p.aqi && aqiOf(hass, p.aqi) ? " · Air: CPCB via WAQI" : "");
+      const at = (a.attribution || "").replace(/^Weather forecast from /, "Data: ").replace(/, delivered by .*$/, "") + (p.aqi && aqiState(hass, p.aqi).mode === "value" ? " · Air: CPCB via WAQI" : "");
       if ($(".attr").textContent !== at) $(".attr").textContent = at;
     } };
     sync0 = () => pg.sync(Panel.hass);
@@ -688,7 +729,7 @@ const Pages = {
       haptic(); el.querySelectorAll(".row").forEach((x) => x.classList.toggle("sel", x === r));
       Panel.hass.callService("media_player", "select_source", { entity_id: p.entity, source: r.dataset.src });
     });
-    return { title: "Play On", h: 196 + Math.max(1, (Panel.hass.states[p.entity]?.attributes.source_list || []).length) * 60, el, sync(hass) {
+    return { title: "Play On", el, sync(hass) {
       const a = hass.states[p.entity]?.attributes || {}, srcs = a.source_list || [], s = JSON.stringify(srcs);
       if (s !== sig) {
         sig = s;
@@ -717,6 +758,7 @@ const Sheet = {
     $(".dim").addEventListener("click", () => this.close());
     $(".lead").addEventListener("click", () => { haptic(); this.stack.length > 1 ? this.back() : this.close(); });
     addEventListener("keydown", (e) => { if (e.key === "Escape" && this.isOpen) this.close(); });
+    addEventListener("resize", () => this.isOpen && this._fit()); // rotation: the clamp is the window height
     // swipe down to dismiss: follows the finger, release velocity decides
     const sh = $(".sheet"), hd = $("header");
     let y0 = null, samples = [];
@@ -737,29 +779,49 @@ const Sheet = {
     };
     hd.addEventListener("pointerup", up); hd.addEventListener("pointercancel", up);
   },
-  _make(page) { const pg = Pages[page.type](page); pg.el.classList.add("page"); pg.page = page; return pg; },
+  /* A page = .page (the scroller / transition node, pg.node) > .pc (normal flow, measured) > the renderer's element (pg.el). */
+  _make(page) {
+    const pg = Pages[page.type](page), node = document.createElement("div"), pc = document.createElement("div");
+    node.className = "page"; pc.className = "pc"; pc.appendChild(pg.el); node.appendChild(pc);
+    pg.node = node; pg.pc = pc; pg.page = page;
+    // content changes while the page is on top (data arriving, a section appearing) resize the sheet
+    if (window.ResizeObserver) { pg.ro = new ResizeObserver(() => { if (this.stack[this.stack.length - 1] === pg) this._fit(); }); pg.ro.observe(pc); }
+    return pg;
+  },
+  _kill(pg) { pg.ro?.disconnect(); pg.destroy?.(); },
   _chrome() {
     const $ = (s) => this.root.querySelector(s), top = this.stack[this.stack.length - 1];
     $(".ttl").textContent = top.title;
-    $(".sheet").style.setProperty("--sh-h", `${top.h || 600}px`);
     const deep = this.stack.length > 1;
     $(".lead ha-icon").setAttribute("icon", deep ? "mdi:chevron-left" : "mdi:close");
     $(".lead").setAttribute("aria-label", deep ? "Back" : "Close");
+  },
+  /* Sheets size to their content (HIG Sheets: a size appropriate for the content): header + page content + page padding,
+     clamped to the window minus 24 px margins; beyond that the page scrolls. Height animates (spring-smooth) on push/back and
+     when content changes while open, but not during the zoom-in (`nh`). */
+  _fit() {
+    const top = this.stack[this.stack.length - 1]; if (!top || !this.root) return;
+    const sh = this.root.querySelector(".sheet"), cs = getComputedStyle(top.node);
+    const want = Math.min(Math.ceil(this.root.querySelector("header").offsetHeight + top.pc.offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)), innerHeight - 48);
+    if (Math.abs(want - (this._h || 0)) < 1) return;
+    this._h = want; sh.style.setProperty("--sh-h", `${want}px`);
   },
   open(page, rect) {
     if (!Panel.hass) return;
     this.ensure();
     const $ = (s) => this.root.querySelector(s), sh = $(".sheet"), pages = $(".pages");
-    this.stack.forEach((p) => p.destroy?.());
+    this.stack.forEach((p) => this._kill(p));
     pages.innerHTML = "";
     const pg = this._make(page);
-    this.stack = [pg]; pages.appendChild(pg.el); this._chrome(); pg.sync(Panel.hass);
+    this.stack = [pg]; pages.appendChild(pg.node); this._chrome(); pg.sync(Panel.hass);
     this.origin = rect || null;
     // zoom out of the source element: start at its centre and roughly its width
-    sh.classList.add("drag");
+    sh.classList.add("drag", "nh");
     this._toOrigin();
+    this._h = 0; this._fit();
     sh.getBoundingClientRect();
     sh.classList.remove("drag");
+    clearTimeout(this._nh); this._nh = setTimeout(() => sh.classList.remove("nh"), 700);
     Ambient.kick();
     requestAnimationFrame(() => { sh.style.setProperty("--dy", "0px"); this.el.classList.add("open"); });
   },
@@ -773,24 +835,24 @@ const Sheet = {
   },
   push(page) {
     const pages = this.root.querySelector(".pages"), cur = this.stack[this.stack.length - 1], pg = this._make(page);
-    pg.el.classList.add("right"); pages.appendChild(pg.el); pg.sync(Panel.hass);
-    this.stack.push(pg); this._chrome();
-    pg.el.getBoundingClientRect();
-    pg.el.classList.remove("right"); cur.el.classList.add("left");
+    pg.node.classList.add("right"); pages.appendChild(pg.node); pg.sync(Panel.hass);
+    this.stack.push(pg); this._chrome(); this._fit();
+    pg.node.getBoundingClientRect();
+    pg.node.classList.remove("right"); cur.node.classList.add("left");
   },
   back() {
     if (this.stack.length < 2) return;
     const top = this.stack.pop(), prev = this.stack[this.stack.length - 1];
-    top.el.classList.add("right"); prev.el.classList.remove("left"); prev.sync(Panel.hass); this._chrome();
-    top.destroy?.(); setTimeout(() => top.el.remove(), 600);
+    top.node.classList.add("right"); prev.node.classList.remove("left"); prev.sync(Panel.hass); this._chrome(); this._fit();
+    this._kill(top); setTimeout(() => top.node.remove(), 600);
   },
   close(swipe) {
     if (!this.isOpen) return;
     this.el.classList.remove("open");
     this._toOrigin(swipe);
     const s = this.stack; this.stack = [];
-    s.forEach((p) => p.destroy?.());
-    setTimeout(() => s.forEach((p) => p.el.remove()), 700);
+    s.forEach((p) => this._kill(p));
+    setTimeout(() => s.forEach((p) => p.node.remove()), 700);
     Ambient.kick();
   },
   sync() { if (this.isOpen && Panel.hass) this.stack.forEach((p) => p.sync(Panel.hass)); },
@@ -988,20 +1050,21 @@ class PanelHeroCard extends PanelBase {
   _build() {
     this._root.innerHTML = `<style>${HOST}
       .wrap { height:100%; display:flex; flex-direction:column; padding: 0 0 6px; box-sizing:border-box; text-shadow: 0 1px 14px var(--wall-shadow, rgba(0,0,0,.1)); }
-      .top { display:flex; align-items:center; justify-content:space-between; height: 48px; }
-      .date { font-size: 24px; font-weight: 600; letter-spacing: -.4px; }
+      /* Lock Screen composition (v4.4): date and clock centred in the column; the battery + ⋯ cluster sits in the right-hand third */
+      .top { display:grid; grid-template-columns: 1fr auto 1fr; align-items:center; height: 48px; }
+      .date { grid-column: 2; font-size: 24px; font-weight: 600; letter-spacing: -.4px; white-space:nowrap; text-align:center; }
       /* quiet circular button, same shape as the sheet's Close button (no backdrop-filter: keeps the main page at 4 glass layers) */
       .opt { width: 44px; height: 44px; border-radius: 22px; display:flex; align-items:center; justify-content:center; background: var(--wall-fill, rgba(255,255,255,.14)); }
       .opt::after { content:""; position:absolute; inset:-6px; } /* 56 px hit area */
       .opt { position:relative; }
-      .rt { display:flex; align-items:center; gap: 10px; }
+      .rt { grid-column: 3; justify-self:end; display:flex; align-items:center; gap: 10px; }
       .bst { display:flex; align-items:center; gap: 8px; font-size: 18px; font-weight: 600; opacity:0; transform: scale(.88); transform-origin: 100% 50%;
              transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
       .bst.on { opacity: .92; transform:none; }
       .bst .bat { font-size: 16px; }
       ${BATT_CSS}
       .opt ha-icon { --mdc-icon-size: 24px; }
-      .time { font-size: 228px; font-weight: 250; letter-spacing: -11px; line-height: .9; margin: 10px 0 0 -8px; user-select:none; -webkit-user-select:none;
+      .time { font-size: 228px; font-weight: 250; letter-spacing: -11px; line-height: .9; margin: 10px 11px 0 0; justify-content:center; user-select:none; -webkit-user-select:none;
               text-shadow: 0 4px 24px var(--wall-shadow, rgba(0,0,0,.10)); display:flex; }
       .time .dg { display:inline-block; transition: transform var(--dur-smooth) var(--spring-smooth), opacity .35s var(--ease-out); }
       .time .dg.out { transform: translateY(-28%); opacity: 0; transition: transform .2s var(--ease-in), opacity .18s var(--ease-in); }
@@ -1057,53 +1120,52 @@ class PanelHeroCard extends PanelBase {
   }
 }
 
-/* ---------- weather widget: now + hourly + next days (Apple Weather large widget) ----------
-   One place for weather (HIG Layout: group related items). Header = location, temperature, condition, H/L;
-   then the hourly strip, then the coming days (today's range is already in the header, so the list starts tomorrow).
-   Tap = Weather sheet with 24 h, 10 days and conditions (progressive disclosure). Skeleton shapes while the
-   forecast subscription is still connecting (HIG Widgets: placeholders; Loading: show something right away). */
+/* ---------- weather widget: now + air quality + Today and the next 2 days (v4.4) ----------
+   One place for weather (HIG Layout: group related items). Header = location, big temperature, condition glyph, AQI slot
+   (always reserved: skeleton, value or "unavailable", so nothing shifts); then three day rows, Today first with the "now" dot
+   on its range bar (Apple Weather). Viewed from a metre away: fewer details, larger type (HIG Widgets). Hourly lives in the
+   Weather sheet (tap), whose forecast is prefetched here. Skeleton shapes while the forecast subscription is connecting. */
 class PanelForecastCard extends PanelBase {
-  _onDisconnect() { this._u1?.(); this._u2?.(); this._u1 = this._u2 = null; }
+  _onDisconnect() { this._u1?.(); this._u2?.(); this._u1 = this._u2 = null; clearTimeout(this._aqt); }
   _build() {
-    const nh = this._config.hours || 7, nd = this._config.days || 4;
-    this._root.innerHTML = `<style>${HOST}${GLASS}
-      .glass { height:100%; padding: 20px 24px 14px; display:flex; flex-direction:column; cursor:pointer; }
-      .now { display:flex; justify-content:space-between; align-items:flex-start; min-height: 74px; }
+    const nd = this._config.days || 3, aq = !!this._config.aqi;
+    this._root.innerHTML = `<style>${HOST}${GLASS}${NOWDOT_CSS}
+      .glass { height:100%; padding: 22px 24px 20px; display:flex; flex-direction:column; cursor:pointer; }
+      .now { display:flex; justify-content:space-between; align-items:flex-start; padding-bottom: 16px; border-bottom: 1px solid var(--glass-line, rgba(255,255,255,.16)); }
       .loc { font-size: 17px; font-weight: 600; display:flex; align-items:center; gap: 4px; }
       .loc ha-icon { --mdc-icon-size: 15px; color: var(--muted); }
-      .tp { font-size: 50px; font-weight: 300; letter-spacing: -2px; line-height: 1; margin-top: 2px; }
-      .rt { text-align:right; display:flex; flex-direction:column; align-items:flex-end; line-height: 1.25; padding-top: 1px; }
-      .rt ha-icon { --mdc-icon-size: 28px; margin-bottom: 4px; display:block; }
-      .cd { font-size: 17px; font-weight: 600; }
-      .hl { font-size: 17px; font-weight: 500; }
-      .aq { font-size: 15px; font-weight: 600; margin-top: 6px; display:flex; align-items:center; gap: 7px; white-space:nowrap; }
-      .aq:empty { display:none; } .aq i { width: 9px; height: 9px; border-radius: 50%; flex-shrink:0; }
-      .hours { display:flex; justify-content:space-between; padding: 12px 0 12px; border-bottom: 1px solid var(--glass-line, rgba(255,255,255,.16)); }
-      .hcol { display:flex; flex-direction:column; align-items:center; gap: 3px; min-width: 50px; }
-      .hcl { font-size: 15px; font-weight: 600; }
-      .hcol:first-child .hcl { color: var(--card-fg, #fff); }
-      .hcol ha-icon { --mdc-icon-size: 28px; margin: 3px 0 0; }
-      .pp { font-size: 13px; font-weight: 700; color: var(--wx-rain, #7dd3fc); height: 15px; }
-      .ht { font-size: 20px; font-weight: 600; }
-      .days { flex:1; display:flex; flex-direction:column; justify-content:space-evenly; padding-top: 4px; }
-      .d { display:grid; grid-template-columns: 64px 30px 40px minmax(0,1fr) 40px; align-items:center; gap: 12px; }
-      .dn { font-size: 18px; font-weight: 600; }
-      .d ha-icon { --mdc-icon-size: 26px; }
-      .dl, .dh { font-size: 18px; font-weight: 600; text-align:right; }
+      .tp { font-size: 84px; font-weight: 300; letter-spacing: -3.5px; line-height: 1; margin-top: 6px; }
+      .rt { text-align:right; display:flex; flex-direction:column; align-items:flex-end; line-height: 1.25; padding-top: 2px; }
+      .rt ha-icon { --mdc-icon-size: 48px; margin-bottom: 6px; display:block; }
+      .cd { font-size: 20px; font-weight: 600; }
+      .aq { position:relative; height: 30px; margin-top: 10px; }
+      .aq > div { position:absolute; left:0; top:0; bottom:0; display:flex; align-items:center; gap: 8px; font-size: 17px; font-weight: 600; white-space:nowrap;
+                  opacity:0; transition: opacity .35s var(--ease-out); }
+      .aq > div.on { opacity:1; }
+      .aq i { width: 10px; height: 10px; border-radius: 50%; flex-shrink:0; }
+      .aq .hol { background: transparent; box-shadow: inset 0 0 0 2px var(--card-fill, rgba(255,255,255,.16)); }
+      .days { flex:1; display:flex; flex-direction:column; justify-content:space-around; padding-top: 6px; }
+      .d { height: 64px; display:grid; grid-template-columns: 76px 34px 52px minmax(0,1fr) 52px; align-items:center; gap: 14px; }
+      .dn { font-size: 22px; font-weight: 600; }
+      .d ha-icon { --mdc-icon-size: 30px; }
+      .dl, .dh { font-size: 22px; font-weight: 600; text-align:right; }
       .dh { text-align:left; }
-      .bar { position:relative; height: 6px; border-radius: 3px; background: var(--card-fill, rgba(255,255,255,.16)); overflow:hidden; }
-      .fill { position:absolute; top:0; bottom:0; border-radius: 3px; background: var(--wx-range, linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c)); }
+      .bar { position:relative; height: 8px; border-radius: 4px; background: var(--card-fill, rgba(255,255,255,.16)); }
+      .fill { position:absolute; top:0; bottom:0; border-radius: 4px; background: var(--wx-range, linear-gradient(90deg, #7dd3fc, #fde047 55%, #fb923c)); }
       .sk { background: var(--card-fill, rgba(255,255,255,.16)); border-radius: 7px; }
       .glass.press:active, .glass.press.down { transform: scale(.98); }
     </style>
     <div class="glass press" role="button" tabindex="0" aria-label="Weather details">
-      <div class="now"><div><div class="loc"></div><div class="tp"><span class="sk" style="display:inline-block;width:86px;height:40px"></span></div><div class="aq"></div></div>
-        <div class="rt"><ha-icon></ha-icon><div class="cd"></div><div class="hl muted"></div></div></div>
-      <div class="hours">${'<div class="hcol"><div class="sk" style="width:40px;height:92px"></div></div>'.repeat(nh)}</div>
-      <div class="days">${'<div class="d"><div class="sk" style="height:12px;grid-column:1/-1"></div></div>'.repeat(nd)}</div></div>`;
+      <div class="now"><div><div class="loc"></div><div class="tp"><span class="sk" style="display:inline-block;width:120px;height:68px"></span></div>
+        ${aq ? `<div class="aq"><div class="aqv"></div>
+          <div class="aql"><i class="sk" style="background:var(--card-fill)"></i><span class="sk" style="width:64px;height:14px"></span><span class="sk" style="width:96px;height:14px"></span></div>
+          <div class="aqu muted"><i class="hol"></i>AQI unavailable</div></div>` : ""}</div>
+        <div class="rt"><ha-icon></ha-icon><div class="cd"></div></div></div>
+      <div class="days">${'<div class="d"><div class="sk" style="height:16px;grid-column:1/-1"></div></div>'.repeat(nd)}</div></div>`;
     const w = this._config.weather, g = this._root.querySelector(".glass");
     bindPress(g, { onTap: (r) => { haptic(); Sheet.open({ type: "weather", weather: w, location: this._config.location, hour24: this._config.hour24, aqi: this._config.aqi }, r); } });
-    this._u1 = subscribeForecast(this._hass, w, "hourly", (d) => { this._hourly = d; this._paint(); });
+    // the hourly forecast is only prefetched (the Weather sheet shows it), so the sheet opens with data
+    this._u1 = subscribeForecast(this._hass, w, "hourly", () => {});
     this._u2 = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._paint(); this._update(); });
   }
   _update() {
@@ -1111,46 +1173,40 @@ class PanelForecastCard extends PanelBase {
     const $ = (s) => this._root.querySelector(s), ws = this._hass.states[this._config.weather];
     const loc = this._config.location || ws?.attributes.friendly_name || "Weather";
     if ($(".loc").textContent !== loc) $(".loc").innerHTML = `${esc(loc)}<ha-icon icon="mdi:chevron-right"></ha-icon>`;
+    if (this._config.aqi) this._aqi();
     if (!ws) return;
     const night = this._hass.states["sun.sun"]?.state === "below_horizon", [icon, col] = wxIcon(ws.state, night);
     $(".rt ha-icon").setAttribute("icon", icon); $(".rt ha-icon").style.color = col;
     $(".tp").textContent = `${r0(ws.attributes.temperature)}°`;
     $(".cd").textContent = COND[ws.state] || ws.state;
-    const t = this._daily?.[0];
-    $(".hl").textContent = t ? `H:${r0(t.temperature)}°  L:${r0(t.templow)}°` : "";
-    const q = aqiOf(this._hass, this._config.aqi), sig = q ? `${q.v}|${q.i}` : "";
-    if (sig !== this._aqs) { this._aqs = sig; $(".aq").innerHTML = q ? `<i style="background:${q.col}"></i>AQI ${q.v}<span class="muted">${q.name}</span>` : ""; }
+    placeDot($(".days"), ws.attributes.temperature);
+  }
+  _aqi() { // fixed 30 px slot: value | loading skeleton | unavailable, crossfading by opacity
+    const $ = (s) => this._root.querySelector(s), st = aqiState(this._hass, this._config.aqi), q = st.q;
+    const sig = `${st.mode}|${q ? `${q.v}|${q.i}` : ""}`;
+    clearTimeout(this._aqt); if (st.wait) this._aqt = setTimeout(() => this._built && this._update(), st.wait + 50);
+    if (sig === this._aqs) return;
+    this._aqs = sig;
+    if (q) $(".aqv").innerHTML = `<i style="background:${q.col}"></i>AQI ${q.v}<span class="muted">${q.name}</span>`;
+    $(".aqv").classList.toggle("on", st.mode === "value"); $(".aql").classList.toggle("on", st.mode === "loading"); $(".aqu").classList.toggle("on", st.mode === "unavailable");
   }
   _paint() {
-    if (!this._root?.querySelector(".hours")) return;
-    const sun = this._hass.states["sun.sun"];
-    const rise = sun && new Date(sun.attributes.next_rising), set = sun && new Date(sun.attributes.next_setting);
-    const hf = (d) => d.getHours() + d.getMinutes() / 60;
-    const night = (d) => rise && set && (hf(d) < hf(rise) || hf(d) >= hf(set));
-    const H = (this._hourly || []).filter((f) => new Date(f.datetime) > Date.now() - 3600e3).slice(0, this._config.hours || 7);
-    const sigH = JSON.stringify(H.map((f) => [f.datetime, f.condition, f.temperature, f.precipitation_probability]));
-    if (sigH !== this._sigH && H.length) {
-      this._sigH = sigH;
-      this._root.querySelector(".hours").innerHTML = H.map((f, i) => {
-        const dt = new Date(f.datetime), [ic, col] = wxIcon(f.condition === "clear-night" ? "sunny" : f.condition, night(dt)), pp = f.precipitation_probability;
-        return `<div class="hcol"><div class="hcl muted">${hourName(f.datetime, i, this._config.hour24)}</div><ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="pp">${pp >= 20 ? pp + "%" : ""}</div><div class="ht">${r0(f.temperature)}°</div></div>`;
-      }).join("");
-    }
-    // coming days: skip today (its H/L is in the header)
-    const all = this._daily || [], first = all.length && new Date(all[0].datetime).toDateString() === new Date().toDateString() ? 1 : 0;
-    const D = all.slice(first, first + (this._config.days || 4));
+    if (!this._root?.querySelector(".days")) return;
+    // Today + the next days (the 10-day list is one tap away)
+    const D = (this._daily || []).slice(0, this._config.days || 3);
     const sigD = JSON.stringify(D.map((d) => [d.datetime, d.condition, d.temperature, d.templow]));
     if (sigD !== this._sigD && D.length) {
       this._sigD = sigD;
       const lo = Math.min(...D.map((d) => d.templow ?? d.temperature)), hi = Math.max(...D.map((d) => d.temperature)), span = Math.max(1, hi - lo);
-      this._root.querySelector(".days").innerHTML = D.map((d) => {
+      this._root.querySelector(".days").innerHTML = D.map((d, i) => {
         const [ic, col] = wxIcon(d.condition === "clear-night" ? "sunny" : d.condition, false);
-        const l = d.templow ?? d.temperature, t = d.temperature;
-        return `<div class="d"><div class="dn">${new Date(d.datetime).toLocaleDateString("en-GB", { weekday: "short" })}</div>
+        const l = d.templow ?? d.temperature, t = d.temperature, today = dayName(d.datetime, i) === "Today";
+        return `<div class="d"><div class="dn">${dayName(d.datetime, i)}</div>
           <ha-icon icon="${ic}" style="color:${col}"></ha-icon><div class="dl muted">${r0(l)}°</div>
-          <div class="bar"><div class="fill" style="left:${((l - lo) / span) * 100}%;width:${Math.max(6, ((t - l) / span) * 100)}%"></div></div>
+          <div class="bar"><div class="fill" style="left:${((l - lo) / span) * 100}%;width:${Math.max(6, ((t - l) / span) * 100)}%"></div>${today ? `<b class="nd" data-l="${l}" data-t="${t}" data-lo="${lo}" data-span="${span}"></b>` : ""}</div>
           <div class="dh">${r0(t)}°</div></div>`;
       }).join("");
+      placeDot(this._root.querySelector(".days"), this._hass.states[this._config.weather]?.attributes.temperature);
     }
   }
 }
