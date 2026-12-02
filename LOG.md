@@ -722,3 +722,10 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **Test side effect, restored:** the wake tap for the first screenshot (1700,1150) landed on the Tubelight tile and switched it off at 01:39:50; turned back on at 01:40 (3000 K, brightness 115).
 - **Undo:** `git revert <this commit>`, `tools/deploy-config restart`; on the tablet remove `packages/sleep.yaml` if the revert doesn't.
 - **2026-12-03 follow-up:** the owner completed the Spotify re-link; the token now has `user-library-modify`. Verified: `set_saved` true then false on an unliked track ("Superstar"), status followed both times, library left as it was. Kiosk relaunched so the page drops its cached "can't save".
+
+## Phase 16.1 — Now Playing pared back to Apple Music (v4.12.0) — 2026-12-03
+- **Owner:** the features are good, but the card is no longer minimal and the heart sticks out.
+- **Review:** v4.11 added three control styles to one card: a lone outlined heart in empty space, five glyphs in the transport row, and two filled discs beside the volume. Apple Music's Now Playing keeps the transport trio and volume. Favourite, Shuffle and Repeat are behind ⋯ (a pull-down), and its bottom row is plain glyphs.
+- **Changes:** shuffle and repeat buttons and the heart removed from the card; the transport is the trio again. The bottom-row buttons (library, Play On) are plain glyphs, and a new ⋯ opens the existing `Menu` pull-down: Add/Remove Liked Songs | Shuffle ✓, Repeat ✓, Repeat One ✓ | Sleep Timer (time left). `Menu` now opens upward when there is no room below (`--oy` transform origin). `Island.note(icon, text)` confirms a Like. The Sleep Timer row in the Spotify sheet and the clock ⋯ entry were removed, so there is one entry point. Items show only when available (Like once its status is known; Shuffle/Repeat with a session). ⋯ is hidden on the resting face.
+- **Verified:** screenshots `screens/v4.12.0-home.png` and `v4.12.0-menu.png` (menu grows upward, groups and checkmarks correct). Menu actions not tapped (the owner was listening).
+- **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
