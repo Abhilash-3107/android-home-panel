@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.0";
+const PANEL_VERSION = "4.20.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2377,6 +2377,13 @@ class PanelMediaCard extends PanelBase {
       .glass.rest .ib { display:none; }
       .art, .meta { transition: transform var(--dur-smooth) var(--spring-smooth), opacity .6s var(--ease-out); }
       .glass.rest .art:not(.logo) { opacity:.6; }
+      /* v4.20.1 resting card: just the Spotify logo and Resume (no song); front = logo + Resume as one block centred under the caption;
+         back = no logo row, Resume right under the caption */
+      .glass.rest .meta { display:none; }
+      .glass.cmp.rest .prog { display:none; }
+      .glass.cmp.rest:not(.flipped) .top { margin-top: auto; }
+      .glass.cmp.rest:not(.flipped) .ctl { flex:none; margin: 32px 0 auto; }
+      .glass.cmp.flipped.rest .top { display:none; }
       .glass.rest .meta { opacity:.75; }
       .glass.rest .vol > ha-icon, .glass.rest .vol .sld { visibility:hidden; }
     </style>
@@ -2550,7 +2557,7 @@ class PanelMediaCard extends PanelBase {
     const L = this._last, rest = (this._rest = !active && !!L?.title);
     this.flipEl().classList.toggle("rest", rest);
     if (rest) { const t = `Resume on ${this._resumeSrc() || "Spotify"}`, sp = $(".resume span"); if (sp.textContent !== t) { sp.textContent = t; $(".resume").setAttribute("aria-label", t); } }
-    const hl = playing ? "Now Playing" : active ? "Paused" : rest ? "Last Played" : "Spotify";
+    const hl = playing ? "Now Playing" : active ? "Paused" : "Spotify"; // v4.20.1: no song shown at rest, so no "Last Played"
     if ($(".hl").textContent !== hl) $(".hl").textContent = hl;
     { const cap = active && a.source ? a.source : ""; if (this._flashPrev !== undefined) this._flashPrev = cap; else if ($(".on").textContent !== cap) $(".on").textContent = cap; }
     if (active && a.source) SP.source(a.source);
