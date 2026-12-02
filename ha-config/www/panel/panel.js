@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.7.1";
+const PANEL_VERSION = "4.8.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2081,7 +2081,14 @@ const Ambient = {
 
 class PanelAmbientCard extends HTMLElement {
   setConfig(c) { this._config = c; }
-  set hass(hs) { this._hass = hs; Panel.setHass(hs); if (this._on) { if (!this._attached) { this._attached = true; Ambient.attach(this._config, hs); } Ambient.hass = hs; Ambient.cfg = this._config; } }
+  set hass(hs) {
+    this._hass = hs; Panel.setHass(hs);
+    if (this._on) { if (!this._attached) { this._attached = true; Ambient.attach(this._config, hs); } Ambient.hass = hs; Ambient.cfg = this._config; }
+    // v4.8: power key (single press) -> device/power-key.sh re-wakes the screen -> HA presses input_button.panel_screensaver -> idle face
+    const ss = hs.states["input_button.panel_screensaver"]?.state;
+    if (this._ss !== undefined && ss !== this._ss && this._on && !Alert.isOpen) Ambient.show(true);
+    this._ss = ss;
+  }
   connectedCallback() { this.style.display = "none"; this._on = true; if (this._hass && !this._attached) { this._attached = true; Ambient.attach(this._config, this._hass); } }
   disconnectedCallback() { this._on = false; if (this._attached) { this._attached = false; Ambient.detach(); } }
   getCardSize() { return 0; }
