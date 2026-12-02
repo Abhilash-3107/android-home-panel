@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.7.0";
+const PANEL_VERSION = "4.7.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1865,8 +1865,14 @@ class PanelMediaCard extends PanelBase {
   _progress() {
     if (!this._built) return;
     if (!this._st || this._pdrag) return;
-    const a = this._st.attributes;
-    this._showProg(a.media_duration, this._pos(a));
+    const a = this._st.attributes, p = this._pos(a);
+    this._showProg(a.media_duration, p);
+    // v4.7.1: when the track should have ended, ask HA for Spotify's state now (+1 s, +4 s) instead of waiting for the 10 s poll.
+    // Once per track run: the key is the track + its start time, so a seek or a repeat of the same track re-arms it. Two extra API calls per song (vs 360/h from the 10 s poll).
+    if (this._st.state === "playing" && a.media_duration && p != null && p >= a.media_duration - 0.5) {
+      const upd = Date.parse(a.media_position_updated_at || "") || 0, key = `${a.media_content_id}|${Math.round(upd / 1000 - (a.media_position || 0))}`;
+      if (key !== this._endKey) { this._endKey = key; Media.refreshSoon(this._config.entity); }
+    }
   }
   /* tint from the art: recomputed only when the art, the theme's ink or the transparency/contrast settings change */
   _tint() {
