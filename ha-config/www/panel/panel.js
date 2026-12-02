@@ -11,7 +11,9 @@
  * v4 (Phase 5, HIG polish — docs/HIG-AUDIT.md): light appearance = light glass + dark ink via --card-* tokens,
  * weather consolidated into one widget, quiet route button, consistent filled icons, skeleton loading,
  * Reduce Transparency / Increase Contrast support.
- * v4.1: mini player + tall lamp tiles when nothing is playing (Stage), clock weight 250, StandBy-style red night idle face,
+ * v4.7: fixed layout — Now Playing never collapses (resting face: last track dimmed + "Resume on <device>"), fixed-size glass lamp tiles
+ *       (translucent white fill with two inks, bulb colour on the icon only). The v4.1 mini player / tall tiles (Stage) are gone.
+ * v4.1: clock weight 250, StandBy-style red night idle face,
  * "More" removed from Settings.
  *  custom:panel-media-card     Now Playing: artwork, progress, transport, volume + "Play On" route button
  *  custom:panel-lights-card    "Lights ›" section (opens Lights sheet with scenes) + lamp tiles (tap = toggle, hold = controls)
@@ -26,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.6.0";
+const PANEL_VERSION = "4.7.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -163,8 +165,6 @@ const lightRgb = (st) => {
 };
 const lightColor = (st) => `rgb(${lightRgb(st).join(",")})`;
 const relLum = ([r, g, b]) => { const c = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)); return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b); };
-/* tile fill: the lamp colour mixed towards white until its luminance is >= .35, so the dark ink (#1d1d1f) keeps >= 6.4:1 on it */
-const pastel = (rgb) => { let c = rgb, t = 0; while (relLum(c) < 0.35 && t < 1) { t += 0.05; c = rgb.map((v) => Math.round(v + (255 - v) * t)); } return `rgb(${c.join(",")})`; };
 const briPct = (st) => (st?.state === "on" ? Math.max(1, Math.round(((st.attributes.brightness ?? 255) / 255) * 100)) : 0);
 const lightStatus = (st) => (!st || st.state === "unavailable" ? "No Response" : st.state === "on" ? `${briPct(st)}%` : "Off");
 const rgbToHs = ([r, g, b]) => { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b); let h = 0;
@@ -343,30 +343,36 @@ const HOST = `
 
 /* lamp tile (Home-app accessory tile), shared by the main page and the Lights sheet.
    v4.5: the whole tile is the brightness slider (Control Center idiom): the .fill layer rises with the finger, tap = toggle, hold = controls,
-   dragging to the bottom turns the light off. Ink stays dark on both the near-white track and the pastel fill. */
+   dragging to the bottom turns the light off.
+   v4.7: glass tile; the fill is translucent white (--lamp-fill) with dark ink clipped to it, light ink elsewhere; the bulb colour is on the icon only. */
 const TILE_CSS = `
   .lamp { position:relative; display:flex; align-items:center; gap: 14px; box-sizing:border-box; padding: 0 16px; min-height: 88px; width:100%;
           border-radius: 24px; overflow:hidden; user-select:none; -webkit-user-select:none; touch-action: none; cursor:pointer; }
-  .lamp.flat { background: var(--sh-fill, rgba(255,255,255,.1)); touch-action: pan-y; }
-  .lamp.on { background: var(--on-bg); color: var(--on-ink); --muted: var(--on-ink-2); } /* .8 keeps the status line >= 4.5:1 on the pastel fill too */
+  .lamp.flat { background: var(--sh-fill, rgba(255,255,255,.1)); color: var(--sh-fg); touch-action: pan-y; }
+  /* v4.7: the tile stays glass when on (Control Center's brightness module): a faint wash of the bulb's colour, the colour itself only on the icon */
+  .lamp.on { background-image: linear-gradient(var(--wash, transparent), var(--wash, transparent)); }
   .lamp.na { opacity: .5; }
   .lamp > :not(.fill) { position:relative; z-index:1; }
-  .lamp .fill { position:absolute; inset:0; z-index:0; border-radius:inherit; pointer-events:none; background: var(--fc, #ffe08a); opacity:0;
-                transform-origin: 0 50%; transform: scaleX(0);
-                transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out), background-color .4s var(--ease-out); }
+  /* the fill is translucent white, clipped to the brightness; it carries a copy of the content in dark ink (.ink), so the text is dark exactly where
+     the fill sits behind it and light elsewhere (each ink on its own backdrop) */
+  .lamp .fill { position:absolute; inset:0; z-index:2; pointer-events:none; background: var(--lamp-fill, rgba(255,255,255,.72)); opacity:0;
+                color: var(--on-ink); clip-path: inset(0 100% 0 0); flex-direction:inherit; align-items:inherit; justify-content:inherit; gap:inherit; padding:inherit;
+                transition: clip-path var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
+  .lamp .ink { position:absolute; inset:0; display:flex; box-sizing:border-box; flex-direction:inherit; align-items:inherit; justify-content:inherit; gap:inherit; padding:inherit; }
   .lamp.on .fill { opacity:1; }
   .lamp.press.drag { transform: scale(1.02); box-shadow: 0 14px 34px rgba(0,0,0,.28); transition-duration: var(--dur-snappy), .35s, .35s, .35s; transition-timing-function: var(--spring-snappy), var(--ease-out), var(--ease-out), var(--ease-out); }
-  .lamp.drag .fill { transition: opacity .3s var(--ease-out), background-color .4s var(--ease-out); }
+  .lamp.drag .fill { transition: opacity .3s var(--ease-out); }
   @media (prefers-reduced-motion: reduce) { .lamp.press.drag { transform: none; } }
   .lamp .ic { width: 52px; height: 52px; flex-shrink:0; border-radius: 26px; display:flex; align-items:center; justify-content:center;
-              background: var(--card-fill-2, rgba(255,255,255,.16)); transition: background-color .4s var(--ease-out), color .4s var(--ease-out); }
+              background: var(--card-fill-2, rgba(255,255,255,.16)); transition: background-color .4s var(--ease-out), color .4s var(--ease-out), box-shadow .4s var(--ease-out); }
   .lamp.flat:not(.on) .ic { background: var(--sh-fill-2, rgba(255,255,255,.14)); }
   .lamp .ic ha-icon { --mdc-icon-size: 28px; }
-  .lamp.on .ic { background: var(--lc, var(--on-glyph)); color: var(--on-ink); }
+  .lamp.on .ic { background: var(--lc, var(--on-glyph)); color: var(--on-ink); box-shadow: 0 0 24px var(--lc, transparent); } /* the bulb's real colour (WiZ kelvin / rgb), glowing */
   .lamp .tx { min-width:0; flex:1; }
   .lamp .nm { font-size: 17px; font-weight: 600; letter-spacing: -.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .lamp .st { font-size: 15px; font-weight: 500; color: var(--muted, rgba(255,255,255,.66)); margin-top: 2px; }
-  .lamp.flat .st { color: var(--sh-fg-2); } .lamp.flat.on .st { color: var(--on-ink-2); }
+  .lamp.flat .st { color: var(--sh-fg-2); }
+  .lamp .fill .st, .lamp.flat .fill .st { color: var(--on-ink-2); }
   .lamp .more { width: 44px; height: 44px; margin-right: -8px; border-radius: 22px; display:flex; align-items:center; justify-content:center; opacity:.55; }
   .lamp .more ha-icon { --mdc-icon-size: 22px; }
 `;
@@ -374,16 +380,19 @@ function lampTile({ entity, name, icon, icon_rotate }, { flat = false, more = fa
   const el = document.createElement("div");
   el.className = `lamp press${flat ? " flat" : " glass"}`;
   el.setAttribute("role", "button"); el.tabIndex = 0;
-  el.innerHTML = `<div class="fill"></div><div class="ic"><ha-icon icon="${esc(icon || "mdi:lightbulb")}"${icon_rotate ? ` style="rotate:${+icon_rotate}deg"` : ""}></ha-icon></div>
+  const body = (ink) => `<div class="ic"><ha-icon icon="${esc(icon || "mdi:lightbulb")}"${icon_rotate ? ` style="rotate:${+icon_rotate}deg"` : ""}></ha-icon></div>
     <div class="tx"><div class="nm">${esc(name || entity)}</div><div class="st"></div></div>
-    ${more ? '<button class="more" aria-label="Controls"><ha-icon icon="mdi:chevron-right"></ha-icon></button>' : ""}`;
-  const fill = el.querySelector(".fill"), stEl = el.querySelector(".st");
+    ${!more ? "" : ink ? '<span class="more"><ha-icon icon="mdi:chevron-right"></ha-icon></span>' : '<button class="more" aria-label="Controls"><ha-icon icon="mdi:chevron-right"></ha-icon></button>'}`;
+  el.innerHTML = `<div class="fill"><div class="ink" aria-hidden="true">${body(true)}</div></div>${body(false)}`;
+  const fill = el.querySelector(".fill"), stEls = [...el.querySelectorAll(".st")], stEl = stEls[1];
+  const setSt = (t) => stEls.forEach((s) => { if (s.textContent !== t) s.textContent = t; });
   let pendingUntil = 0, block = 0, dragging = false, shown = 0;
   const unavailable = () => { const s = Panel.hass?.states[entity]; return !s || s.state === "unavailable"; };
+  const tint = (st) => { const c = lightRgb(st); el.style.setProperty("--lc", `rgb(${c.join(",")})`); el.style.setProperty("--wash", `rgba(${c.join(",")},.15)`); };
   // fill follows the tile's long side: rises from the bottom on tall tiles, from the left on wide ones
   const paint = (v) => {
     shown = v; const tall = el.clientHeight > el.clientWidth * 1.15;
-    fill.style.transformOrigin = tall ? "50% 100%" : "0 50%"; fill.style.transform = tall ? `scaleY(${v / 100})` : `scaleX(${v / 100})`;
+    fill.style.clipPath = tall ? `inset(${100 - v}% 0 0 0)` : `inset(0 ${100 - v}% 0 0)`;
   };
   const stopMusic = () => { if (MusicSync.cfg?.lamp === entity) MusicSync.stop(); };
   bindTile(el, {
@@ -392,8 +401,8 @@ function lampTile({ entity, name, icon, icon_rotate }, { flat = false, more = fa
     onLong: (rect) => onOpen?.(rect),
     get: () => shown,
     onInput: (v) => {
-      dragging = true; const on = v >= BRI_OFF; el.classList.toggle("on", on); paint(v); stEl.textContent = on ? `${v}%` : "Off";
-      if (on && el.style.getPropertyValue("--lc") === "transparent") { const st = Panel.hass?.states[entity]; el.style.setProperty("--lc", lightColor(st)); el.style.setProperty("--fc", pastel(lightRgb(st))); }
+      dragging = true; const on = v >= BRI_OFF; el.classList.toggle("on", on); paint(v); setSt(on ? `${v}%` : "Off");
+      if (on && el.style.getPropertyValue("--lc") === "transparent") tint(Panel.hass?.states[entity]);
     },
     onCommit: (v, final) => {
       if (final) { dragging = false; block = Date.now() + 2500; pendingUntil = Date.now() + 2500; haptic(); if (v < BRI_OFF) stopMusic(); setBri(entity, v); }
@@ -407,7 +416,6 @@ function lampTile({ entity, name, icon, icon_rotate }, { flat = false, more = fa
     mb.addEventListener("pointerup", (e) => e.stopPropagation());
     mb.addEventListener("click", (e) => { e.stopPropagation(); haptic(); onOpen?.(el.getBoundingClientRect()); });
   }
-  el.relayout = () => paint(shown);
   el.update = (hass) => {
     const st = hass.states[entity];
     const on = st?.state === "on";
@@ -415,10 +423,9 @@ function lampTile({ entity, name, icon, icon_rotate }, { flat = false, more = fa
     if (Date.now() > pendingUntil || on === el.classList.contains("on")) { pendingUntil = 0; el.classList.toggle("on", on); }
     el.classList.toggle("na", !st || st.state === "unavailable");
     el.setAttribute("aria-pressed", String(el.classList.contains("on")));
-    el.style.setProperty("--lc", on ? lightColor(st) : "transparent");
-    if (on) el.style.setProperty("--fc", pastel(lightRgb(st)));
+    if (on) tint(st); else { el.style.setProperty("--lc", "transparent"); el.style.setProperty("--wash", "transparent"); }
     const t = lightStatus(st) + (on && MusicSync.active(hass, entity) ? " · Music" : "");
-    if (stEl.textContent !== t) stEl.textContent = t;
+    if (stEl.textContent !== t) setSt(t);
     el.setAttribute("aria-label", `${name || entity}, ${t}`);
     if (Date.now() > block) paint(on ? Math.round(((st.attributes.brightness ?? 255) / 255) * 100) : 0);
   };
@@ -524,6 +531,7 @@ function artSample(img) { // -> { h, s } | null (monochrome or unreadable)
   try { const cv = document.createElement("canvas"); cv.width = cv.height = 48; const cx = cv.getContext("2d", { willReadFrequently: true }); cx.drawImage(img, 0, 0, 48, 48); return artColor(cx.getImageData(0, 0, 48, 48).data); }
   catch (e) { console.warn("panel: art", e); return null; }
 }
+const artThumb = (img) => { try { const cv = document.createElement("canvas"); cv.width = cv.height = 272; const w = img.naturalWidth, h = img.naturalHeight, m = Math.min(w, h); cv.getContext("2d").drawImage(img, (w - m) / 2, (h - m) / 2, m, m, 0, 0, 272, 272); return cv.toDataURL("image/jpeg", 0.8); } catch (e) { console.warn("panel: art thumb", e); return ""; } };
 const ART_C = new Map(); // art identity (the proxy's cache= value, not its token) -> { h, s } | null
 const artKey = (url) => { try { const u = new URL(url, location.href); return u.searchParams.get("cache") || u.pathname; } catch (_) { return url; } };
 const artRemember = (key, c) => { if (ART_C.size >= 24) ART_C.delete(ART_C.keys().next().value); ART_C.set(key, c); };
@@ -610,42 +618,6 @@ const SP = {
 
 const nightWindow = () => { const c = Ambient.cfg || {}, f = (h) => `${String(h).padStart(2, "0")}:00`; return `${f(c.dim_from ?? 23)} to ${f(c.dim_until ?? 6)}`; };
 
-/* ---------- main-page layout modes (v4.1) ----------
-   "full": Now Playing is the big card (music playing, or paused only briefly).
-   "mini": nothing is playing → Now Playing collapses to a mini player (art, title, play, Play On) and the lights take
-   the freed height (HIG Widgets: avoid sparse layouts; HomeView Home Modular). The left column never moves.
-   The grid belongs to layout-card, so the mode swaps its rows/areas inline and restores the originals for "full".
-   Motion: FLIP on inner elements (the cards' hosts keep their panel-in fill), transform/opacity only, --spring-sheet. */
-const Stage = {
-  mode: null, media: null, lights: null, orig: null,
-  grid() { let g = this.media; while (g && !(g instanceof Element && getComputedStyle(g).display === "grid")) g = g.parentElement || g.getRootNode?.()?.host; return g; },
-  set(mode, cfg = {}) {
-    if (mode === this.mode || !this.media) return;
-    const g = this.grid(); if (!g) return;
-    const first = this.mode == null; this.mode = mode;
-    if (!this.orig) this.orig = { rows: g.style.gridTemplateRows, areas: g.style.gridTemplateAreas, cs: getComputedStyle(g).gridTemplateRows.split(" ") };
-    const mg = this.media.flipEl?.(), lw = this.lights?.flipEl?.(), b1 = mg?.getBoundingClientRect(), b2 = lw?.getBoundingClientRect();
-    const H = cfg.mini_height || 132, cs = this.orig.cs, gap = parseFloat(getComputedStyle(g).rowGap) || 18;
-    if (mode === "mini") {
-      if (matchMedia("(max-width: 900px)").matches) g.style.gridTemplateRows = `${cs[0]} ${H}px ${cs[2]} ${cs[3]}`;
-      else { g.style.gridTemplateRows = `${H}px ${parseFloat(cs[0]) - gap - H}px minmax(0, 1fr)`; g.style.gridTemplateAreas = '"hero media" "hero lights" "forecast lights"'; }
-    } else { g.style.gridTemplateRows = this.orig.rows; g.style.gridTemplateAreas = this.orig.areas; }
-    this.media.setMini?.(mode === "mini"); this.lights?.setTall?.(mode === "mini");
-    if (first) return;
-    this.media.morph?.();
-    if (REDUCED) return;
-    const flip = (el, b, scale) => {
-      if (!el || !b) return; const a = el.getBoundingClientRect(); if (!a.height) return;
-      el.style.transition = "none"; el.style.transformOrigin = "50% 0";
-      el.style.transform = `translateY(${b.top - a.top}px)${scale ? ` scaleY(${b.height / a.height})` : ""}`;
-      el.getBoundingClientRect();
-      el.style.transition = "transform var(--dur-sheet) var(--spring-sheet)"; el.style.transform = "";
-      setTimeout(() => { el.style.transition = ""; el.style.transformOrigin = ""; }, 900);
-    };
-    flip(mg, b1, true); flip(lw, b2, false);
-  },
-};
-
 /* ---------- the sheet: one at a time, pages pushed inside it ---------- */
 const SHEET_CSS = `
   :host { position:fixed; inset:0; z-index: 9; pointer-events:none; font-family: var(--panel-font, Inter, system-ui, sans-serif);
@@ -700,7 +672,6 @@ const SHEET_CSS = `
   @keyframes ran { from { transform: scale(.9); } to { transform: none; } }
   .lamps { display:flex; flex-direction:column; gap: 12px; }
   ${TILE_CSS}
-  .lamp.on .more { color: var(--on-ink); }
   .lamp.flat.on, .scene.active, .pw.on { box-shadow: 0 4px 18px rgba(0,0,0,.10); }
   /* light detail (v4.5): brightness pill left; White | Colour on the right */
   .ld { display:grid; grid-template-columns: 176px 1fr; gap: 0 28px; align-items:start; padding-top: 6px; }
@@ -1694,15 +1665,8 @@ class PanelLightsCard extends PanelBase {
       .hd .t { font-size: 22px; font-weight: 700; letter-spacing: -.4px; }
       .hd ha-icon { --mdc-icon-size: 26px; opacity: .6; margin-top: 1px; }
       .hd .s { font-size: 17px; font-weight: 500; margin-left: 8px; }
-      .grid { flex:1; display:grid; grid-template-columns: repeat(${Math.min(L.length, this._config.columns || 2)}, 1fr); gap: 14px; }
-      .lamp { height: 100%; }
-      /* tall tiles when Now Playing is a mini player: icon top, name + status at the bottom; the fill rises from the bottom as you drag */
-      .wrap.tall .lamp { flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 22px; gap: 14px; }
-      .wrap.tall .lamp .ic { width: 64px; height: 64px; border-radius: 32px; }
-      .wrap.tall .lamp .ic ha-icon { --mdc-icon-size: 34px; }
-      .wrap.tall .lamp .tx { flex: 0 0 auto; width: 100%; }
-      .wrap.tall .lamp .nm { font-size: 24px; letter-spacing: -.4px; }
-      .wrap.tall .lamp .st { font-size: 18px; margin-top: 4px; }
+      .grid { flex: 0 0 auto; display:grid; grid-template-columns: repeat(${Math.min(L.length, this._config.columns || 2)}, 1fr); gap: 14px; }
+      .lamp { height: var(--tile-h, 136px); } /* v4.7: fixed size, never stretched (Home tiles); 136 = the 190 px lights row minus the header */
     </style>
     <div class="wrap"><button class="hd press" aria-label="Lights and scenes"><span class="t">Lights</span><ha-icon icon="mdi:chevron-right"></ha-icon><span class="s muted"></span></button>
       <div class="grid"></div></div>`;
@@ -1711,10 +1675,7 @@ class PanelLightsCard extends PanelBase {
     $(".hd").addEventListener("click", () => { haptic(); openAll($(".hd").getBoundingClientRect()); });
     this._tiles = L.map((l) => lampTile(l, { onOpen: (r) => Sheet.open({ type: "light", ...l }, r) }));
     this._tiles.forEach((t) => $(".grid").appendChild(t));
-    Stage.lights = this; this.setTall(Stage.mode === "mini");
   }
-  flipEl() { return this._root?.querySelector(".wrap"); }
-  setTall(on) { this._root?.querySelector(".wrap")?.classList.toggle("tall", on); this._tiles?.forEach((t) => t.relayout?.()); }
   _update() {
     if (!this._built) return;
     MusicSync.tick(this._hass, this._config.music_sync);
@@ -1727,7 +1688,7 @@ class PanelLightsCard extends PanelBase {
 
 /* ---------- now playing ----------
    v4.6: art 272 px, album line, background tinted from the art (npTint), seekable progress bar (drag only), shared slider anatomy,
-   a list button next to the route button opens the Spotify sheet (tapping the art does the same in the mini player). */
+   a list button next to the route button opens the Spotify sheet. */
 class PanelMediaCard extends PanelBase {
   _onConnect() { clearInterval(this._t); this._t = setInterval(() => this._progress(), 1000); }
   _onDisconnect() { clearInterval(this._t); }
@@ -1802,19 +1763,19 @@ class PanelMediaCard extends PanelBase {
          because choosing a device is then the next step (HIG Buttons, Writing) */
       .route.cta { width: var(--btn-l); height: var(--btn-l); border-radius: 28px; background: var(--card-fg, #fff); color: var(--card-bg-ink, #1d1d1f); }
       .route.cta ha-icon { --mdc-icon-size: 28px; }
-      /* mini player (nothing playing): art, title, play, Play On in one row */
-      .glass.mini { flex-direction: row; align-items: center; gap: 14px; padding: 18px 20px 18px 18px; }
-      .glass.mini .cap, .glass.mini .prog, .glass.mini [data-a=prev], .glass.mini [data-a=next], .glass.mini .vol > ha-icon, .glass.mini .vol .sld, .glass.mini .lst, .glass.mini .al { display:none; }
-      .glass.mini .top { flex: 1; min-width: 0; margin: 0; align-items: center; gap: 16px; }
-      .glass.mini .art, .glass.mini .art.paused { width: 96px; height: 96px; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,.22); transform: none; cursor:pointer; }
-      .glass.mini .art ha-icon { width: 40px; height: 40px; --mdc-icon-size: 40px; }
-      .glass.mini .t { font-size: 20px; letter-spacing: -.3px; -webkit-line-clamp: 1; }
-      .glass.mini .ar { font-size: 16px; margin-top: 3px; }
-      .glass.mini .ctl { flex: 0 0 auto; gap: 0; }
-      .glass.mini .vol { gap: 0; }
-      /* content crossfades while the card morphs (the glass itself scales via FLIP) */
-      .glass.morph > :not(.tint) { opacity: 0; transition: none; }
-      .glass.unmorph > :not(.tint) { transition: opacity .32s var(--ease-out) .08s; }
+      /* v4.7 resting face: with nothing playing the card keeps its full size (the layout never changes shape) and shows the last track, dimmed,
+         with "Resume on <device>" as the one prominent button, as the Lock Screen and Control Center do */
+      .resume { display:none; height: var(--btn-l); max-width: 100%; box-sizing:border-box; padding: 0 26px 0 18px; border-radius: 28px; align-items:center; gap: 6px;
+                background: var(--card-fg, #fff); color: var(--card-bg-ink, #1d1d1f); font-size: 17px; font-weight: 600; letter-spacing: -.2px; }
+      .resume ha-icon { --mdc-icon-size: 30px; flex-shrink:0; }
+      .resume span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .resume.busy { opacity:.55; pointer-events:none; }
+      .glass.rest .resume { display:flex; }
+      .glass.rest .ib { display:none; }
+      .art, .meta { transition: transform var(--dur-smooth) var(--spring-smooth), opacity .6s var(--ease-out); }
+      .glass.rest .art { opacity:.6; }
+      .glass.rest .meta { opacity:.75; }
+      .glass.rest .vol > ha-icon, .glass.rest .vol .sld { visibility:hidden; }
     </style>
     <div class="glass"><div class="tint"><i class="t1"></i><i class="t2"></i></div>
       <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="on"></span></div>
@@ -1827,6 +1788,7 @@ class PanelMediaCard extends PanelBase {
         <button class="ib press" data-a="prev" aria-label="Previous"><ha-icon icon="mdi:rewind"></ha-icon></button>
         <button class="ib play press" data-a="play" aria-label="Play or pause"><ha-icon icon="mdi:play"></ha-icon></button>
         <button class="ib press" data-a="next" aria-label="Next"><ha-icon icon="mdi:fast-forward"></ha-icon></button>
+        <button class="resume press"><ha-icon icon="mdi:play"></ha-icon><span></span></button>
       </div>
       <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="sld thin" role="slider" aria-label="Volume"><div class="tr"><div class="fl"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
         <button class="rb lst press" aria-label="Spotify library"><ha-icon icon="mdi:playlist-music"></ha-icon></button>
@@ -1838,8 +1800,8 @@ class PanelMediaCard extends PanelBase {
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
     const lib = (r) => Sheet.open({ type: "spotify", entity: this._config.entity }, r);
     $(".lst").addEventListener("click", () => { haptic(); lib($(".lst").getBoundingClientRect()); });
-    $(".art").addEventListener("click", () => { if ($(".glass").classList.contains("mini")) { haptic(); lib($(".art").getBoundingClientRect()); } });
-    Stage.media = this; Stage.mode = null; Stage.orig = null; // a rebuilt dashboard has a new grid element
+    $(".resume").addEventListener("click", () => this._resume());
+    Media.card = this; this._last = SP.mem().last || null;
     this._vol = 0;
     const showVol = (v) => { this._vol = v; $(".vol .fl").style.transform = `scaleX(${v / 100})`; };
     this._showVol = showVol;
@@ -1860,20 +1822,25 @@ class PanelMediaCard extends PanelBase {
       } });
   }
   flipEl() { return this._root?.querySelector(".glass"); }
-  setMini(on) { this._root?.querySelector(".glass")?.classList.toggle("mini", on); }
-  morph() {
-    const g = this.flipEl(); if (!g) return;
-    g.classList.remove("unmorph"); g.classList.add("morph"); g.getBoundingClientRect();
-    clearTimeout(this._mt); this._mt = setTimeout(() => { g.classList.add("unmorph"); g.classList.remove("morph"); this._mt = setTimeout(() => g.classList.remove("unmorph"), 500); }, 140);
+  // the device Resume plays on: where the last track played if Spotify still lists it, else the last used one, else the first listed
+  _resumeSrc() { const list = this._st?.attributes.source_list || []; return [this._last?.source, SP.mem().source].find((x) => x && list.includes(x)) || list[0] || this._last?.source || ""; }
+  // Resume with no Spotify session: select the device (Spotify moves its last queue there), wait for the session (<= 9 s), then play
+  async _resume() {
+    const b = this._root.querySelector(".resume"), ent = this._config.entity, state = () => this._hass.states[ent];
+    if (b.classList.contains("busy")) return; b.classList.add("busy"); haptic();
+    try {
+      if (!feat(state(), MPF.PLAY_MEDIA)) {
+        const src = this._resumeSrc(); if (!src || !(state()?.attributes.source_list || []).includes(src)) throw new Error("no device");
+        await this._hass.callService("media_player", "select_source", { entity_id: ent, source: src }, undefined, false);
+        const t0 = Date.now(); while (!feat(state(), MPF.PLAY_MEDIA) && Date.now() - t0 < 9000) await new Promise((r) => setTimeout(r, 400));
+        if (!feat(state(), MPF.PLAY_MEDIA)) throw new Error("no session");
+      }
+      if (state()?.state !== "playing") await Media.call(ent, "media_play");
+      Media.refreshSoon(ent);
+    } catch (e) { console.warn("panel: resume", e); this._flash("Open Spotify on a device, then try again"); }
+    finally { b.classList.remove("busy"); }
   }
-  // full while playing (or paused for less than `collapse_after` s); mini when idle/off/no device or paused for long
-  _mode() {
-    if (this._config.mini === false) return "full";
-    const st = this._st; if (!st) return "mini";
-    if (st.state === "playing") return "full";
-    if (st.state === "paused" && st.attributes.source) return Date.now() - new Date(st.last_changed).getTime() < (this._config.collapse_after ?? 600) * 1000 ? "full" : "mini";
-    return "mini";
-  }
+  _saveLast() { const m = SP.mem(); m.last = this._last; SP.save(m); }
   _pos(a) {
     if (a.media_position == null) return null;
     const now = Date.now(), playing = this._st?.state === "playing", dur = a.media_duration, h = this._hold, upd = a.media_position_updated_at ? new Date(a.media_position_updated_at).getTime() : 0;
@@ -1897,7 +1864,6 @@ class PanelMediaCard extends PanelBase {
   }
   _progress() {
     if (!this._built) return;
-    Stage.set(this._mode(), this._config);
     if (!this._st || this._pdrag) return;
     const a = this._st.attributes;
     this._showProg(a.media_duration, this._pos(a));
@@ -1907,7 +1873,7 @@ class PanelMediaCard extends PanelBase {
     const g = this.flipEl(), $ = (s) => this._root.querySelector(s); if (!g) return;
     const c = this._artC, hc = matchMedia("(prefers-contrast: more)").matches;
     let sig = "off", ink = null;
-    if (c && !hc && this._art) {
+    if (c && !hc && this._art && !this._rest) {
       const cs = getComputedStyle(g), fg = cssRgba(cs.getPropertyValue("--card-fg")) || [255, 255, 255, 1], f2 = cssRgba(cs.getPropertyValue("--card-fg-2")) || [fg[0], fg[1], fg[2], 0.7];
       ink = { dark: relLum(fg) > 0.5, fg, a2: f2[3], alpha: matchMedia("(prefers-reduced-transparency: reduce)").matches ? 1 : 0.88 };
       sig = `${this._artK}|${ink.dark}|${ink.alpha}`;
@@ -1927,15 +1893,26 @@ class PanelMediaCard extends PanelBase {
     const held = raw?.state === "unavailable" && this._good && Date.now() - this._good.t < 120000;
     const st = (this._st = held ? this._good.st : raw), a = st?.attributes || {}, $ = (s) => this._root.querySelector(s);
     const playing = st?.state === "playing", active = st && !["off", "idle", "unavailable", "standby"].includes(st.state);
-    const hl = playing ? "Now Playing" : active ? "Paused" : "Spotify";
+    // remember the last track (art as a small JPEG: HA's art proxy stops serving it once the session ends) for the resting face
+    if (active && a.media_title) {
+      const id = a.media_content_id || a.media_title;
+      if (this._last?.id !== id || this._last.source !== a.source) {
+        this._last = { id, title: a.media_title, artist: a.media_artist || "", album: a.media_album_name && a.media_album_name !== a.media_title ? a.media_album_name : "", source: a.source || "", art: this._last?.id === id ? this._last.art : "" };
+        this._saveLast();
+      }
+    }
+    const L = this._last, rest = (this._rest = !active && !!L?.title);
+    this.flipEl().classList.toggle("rest", rest);
+    if (rest) { const t = `Resume on ${this._resumeSrc() || "Spotify"}`, sp = $(".resume span"); if (sp.textContent !== t) { sp.textContent = t; $(".resume").setAttribute("aria-label", t); } }
+    const hl = playing ? "Now Playing" : active ? "Paused" : rest ? "Last Played" : "Spotify";
     if ($(".hl").textContent !== hl) $(".hl").textContent = hl;
     { const cap = active && a.source ? a.source : ""; if (this._flashPrev !== undefined) this._flashPrev = cap; else if ($(".on").textContent !== cap) $(".on").textContent = cap; }
     if (active && a.source) SP.source(a.source);
     $(".play ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
     $(".art").classList.toggle("paused", !playing);
     for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
-    $(".route").classList.toggle("cta", !active);
-    const art = active ? a.entity_picture : null;
+    $(".route").classList.toggle("cta", !active && !rest);
+    const art = active ? a.entity_picture : rest ? L.art || null : null;
     if (art !== this._art) {
       this._art = art;
       const nxt = this._flip ? $(".a1") : $(".a2"), prv = this._flip ? $(".a2") : $(".a1");
@@ -1947,12 +1924,14 @@ class PanelMediaCard extends PanelBase {
           if (this._art !== art) return;
           nxt.style.backgroundImage = `url('${art}')`; nxt.classList.add("on"); prv.classList.remove("on");
           this._artC = ART_C.has(key) ? ART_C.get(key) : (artRemember(key, artSample(img)), ART_C.get(key));
+          if (active && this._last && !this._last.art && this._last.id === (a.media_content_id || a.media_title)) { const d = artThumb(img); if (d) { this._last.art = d; this._saveLast(); } }
           this._tint();
         };
         img.src = art;
       } else { nxt.classList.remove("on"); prv.classList.remove("on"); this._artC = null; this._tint(); }
     } else if (this._artC) this._tint(); // the theme can change under the same art (sunset)
-    const title = active ? a.media_title || "" : "Not Playing", artist = active ? a.media_artist || "" : "Choose a speaker to start", album = active && a.media_album_name && a.media_album_name !== a.media_title ? a.media_album_name : "";
+    const title = active ? a.media_title || "" : rest ? L.title : "Not Playing", artist = active ? a.media_artist || "" : rest ? L.artist : "Choose a speaker to start",
+      album = active ? (a.media_album_name && a.media_album_name !== a.media_title ? a.media_album_name : "") : rest ? L.album : "";
     if ($(".t").textContent !== title) {
       $(".t").textContent = title; $(".ar").textContent = artist; $(".al").textContent = album;
       if (this._seen && !REDUCED) for (const el of [$(".t"), $(".ar"), $(".al")]) { el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
@@ -2083,7 +2062,7 @@ const Ambient = {
     const ws = this.hass?.states[this.cfg.weather];
     if (ws) { const [ic] = wxIcon(ws.state, this.hass.states["sun.sun"]?.state === "below_horizon"); $(".wx ha-icon").setAttribute("icon", ic); $(".wx span").textContent = `${r0(ws.attributes.temperature)}° ${COND[ws.state] || ""}`; }
     // the badge shows while playing, and while paused for up to collapse_after (it is the only way to resume); then it hides, so a forgotten pause leaves nothing static up all night
-    const mp = this.hass?.states[this.cfg.media], playing = Media.isPlaying(mp), cap = (Stage.media?._config.collapse_after ?? 600) * 1000;
+    const mp = this.hass?.states[this.cfg.media], playing = Media.isPlaying(mp), cap = (Media.card?._config.collapse_after ?? 600) * 1000;
     const vis = !!mp && (playing || mp.state === "playing" || (mp.state === "paused" && !!mp.attributes.source && Date.now() - new Date(mp.last_changed).getTime() < cap));
     $(".np").style.opacity = vis ? "" : "0"; $(".np").style.pointerEvents = vis ? "" : "none";
     if (vis) {
