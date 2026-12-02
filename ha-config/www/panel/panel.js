@@ -3,6 +3,7 @@
  *
  *  custom:panel-hero-card      date + clock (rolling digits) on the wallpaper; ⋯ / long-press clock = Settings sheet
  *  custom:panel-forecast-card  weather widget: now (location, temp, glyph, AQI slot) + Today and the next 2 days with a "now" dot; tap = Weather sheet (hourly, 10 days)
+ *  v4.11: Spotify — shuffle/repeat on the card, Like (Liked Songs), real Up Next + Add to Up Next (custom_components/panel_spotify), Sleep Timer (packages/sleep.yaml).
  *  v4.6: Now Playing — art-tinted card (artColor), seekable 4 px progress bar, shared slider anatomy (thin/medium/fat), Spotify sheet (playlists via browse_media),
  *        idle-face play/pause badge. See docs/research/media.md.
  *  v4.5: lights — whole-tile drag-to-dim, scene highlight hardened, light detail (White | Colour, kelvin slider, wheel), Music scene (album-art tint).
@@ -28,7 +29,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.10.6";
+const PANEL_VERSION = "4.11.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -605,8 +606,31 @@ const Media = {
   isPlaying(st) { const o = this.opt; if (o && Date.now() < o.until) { if ((st?.state === "playing") === o.playing) this.opt = null; else return o.playing; } return st?.state === "playing"; },
   pending() { const o = this.opt; return o && Date.now() < o.until ? o : null; }, // an optimistic play/pause HA has not confirmed yet
 };
-const MPF = { PLAY_MEDIA: 512, BROWSE_MEDIA: 131072 }; // MediaPlayerEntityFeature bits. The Spotify entity only reports them while a device has a session (idle = SELECT_SOURCE only)
+const MPF = { PLAY_MEDIA: 512, SHUFFLE_SET: 32768, BROWSE_MEDIA: 131072, REPEAT_SET: 262144 }; // MediaPlayerEntityFeature bits. The Spotify entity only reports them while a device has a session (idle = SELECT_SOURCE only)
 const feat = (st, bit) => !!((st?.attributes?.supported_features || 0) & bit);
+
+/* v4.11: custom_components/panel_spotify services (real queue, add to queue, Liked Songs). ask() = a service that returns data */
+const SPX = {
+  has(s) { return !!Panel.hass?.services?.panel_spotify?.[s]; },
+  ask(service, data = {}) { return Panel.hass.connection.sendMessagePromise({ type: "call_service", domain: "panel_spotify", service, service_data: data, return_response: true }).then((r) => r?.response || {}); },
+  call(service, data = {}) { return Promise.resolve(Panel.hass.callService("panel_spotify", service, data, undefined, false)); },
+  liked: new Map(), // uri -> saved, so a repeat of the same song doesn't ask again
+};
+
+/* v4.11: sleep timer (packages/sleep.yaml): timer.panel_sleep + script.panel_sleep_set {minutes: 0 off | -1 end of track | N} */
+const SLEEP = {
+  timer: "timer.panel_sleep", eot: "input_boolean.panel_sleep_eot",
+  opts: [[15, "15 Minutes"], [30, "30 Minutes"], [45, "45 Minutes"], [60, "1 Hour"], [-1, "End of Track"]],
+  has(h) { return !!h?.states[this.timer] && !!h?.services?.script?.panel_sleep_set; },
+  left(h) { const t = h?.states[this.timer]; if (t?.state !== "active") return null; const f = Date.parse(t.attributes.finishes_at || ""); return f ? Math.max(0, (f - Date.now()) / 1000) : null; },
+  isEot(h) { return h?.states[this.eot]?.state === "on"; },
+  label(h) { // "" when off
+    const l = this.left(h); if (l == null) return "";
+    if (this.isEot(h)) return "End of Track";
+    const m = Math.max(1, Math.ceil(l / 60)); return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`;
+  },
+  set(min) { Prefs.set("sleepPick", min); return Promise.resolve(Panel.hass.callService("script", "panel_sleep_set", { minutes: min }, undefined, false)); },
+};
 
 /* Spotify browsing + the panel's own memory (what was started from here, for Recent and Up Next). Browse results are cached 5 min (stale-while-revalidate). */
 const SP = {
@@ -762,6 +786,14 @@ const SHEET_CSS = `
   .spr .nm { font-size: 17px; font-weight: 600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .spr .sb { font-size: 14px; font-weight: 500; color: var(--sh-fg-2); }
   .spr.busy { opacity: .5; }
+  .spr .sb.ar { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* v4.11 add to Up Next: a quiet 44 px round button at the trailing end of a track row */
+  .spr .qa { width: var(--btn-s); height: var(--btn-s); margin-right: -6px; border-radius: 22px; background: var(--sh-fill); flex-shrink:0; display:flex; align-items:center; justify-content:center;
+             transition: transform var(--dur-snappy) var(--spring-snappy), background-color .25s var(--ease-out), color .25s var(--ease-out); }
+  .spr .qa ha-icon { --mdc-icon-size: 22px; }
+  .spr .qa:active { transform: scale(.9); }
+  .spr .qa.busy { opacity: .5; }
+  .spr .qa.done { background: var(--ok); color: #fff; }
   .note { text-align:center; font-size: 15px; font-weight: 500; color: var(--sh-fg-2); margin: 12px 4px 0; } .note:empty { display:none; }
   .spempty { padding: 18px; font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--sh-fg-2); }
   .spseg { margin-top: 14px; } .spseg.two button[data-i="2"] { display:none; }
@@ -1073,14 +1105,16 @@ const Pages = {
      tapping a row first selects the last used device, waits for the session, then plays. */
   spotify(p) {
     const el = document.createElement("div"), ent = p.entity, PL = "spotify://current_user_playlists", RP = "spotify://current_user_recently_played";
-    const kind = (t) => (/playlist/.test(t) ? "Playlist" : /album/.test(t) ? "Album" : /track/.test(t) ? "Track" : /artist/.test(t) ? "Artist" : "");
-    el.innerHTML = `<div class="group"><button class="row btn" data-a="dev"><ha-icon class="ri" icon="mdi:speaker-wireless"></ha-icon><span class="lbl"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button></div>
+    const kind = (t) => (/playlist/.test(t) ? "Playlist" : /album/.test(t) ? "Album" : /track/.test(t) ? "Track" : /artist/.test(t) ? "Artist" : /episode/.test(t) ? "Episode" : "");
+    const realQ = SPX.has("queue"), canQ = SPX.has("add_to_queue"), hasSleep = SLEEP.has(Panel.hass);
+    el.innerHTML = `<div class="group"><button class="row btn" data-a="dev"><ha-icon class="ri" icon="mdi:speaker-wireless"></ha-icon><span class="lbl dl"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>
+        ${hasSleep ? `<button class="row btn" data-a="sleep"><ha-icon class="ri" icon="mdi:power-sleep"></ha-icon><span class="lbl">Sleep Timer</span><span class="val slv"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>` : ""}</div>
       <div class="note"></div>
       ${segHtml("spseg", ["Playlists", "Recently Played", "Up Next"])}
       <div class="tabs">
         <div class="tab on"><div class="rcw"><div class="sec">Recent</div><div class="group rcg"></div></div><div class="sec">Your Playlists</div><div class="group plg"></div><div class="foot plf"></div></div>
         <div class="tab"><div class="group rpg"></div></div>
-        <div class="tab"><div class="group upg"></div><div class="foot">The rest of the playlist you started from this panel.</div></div>
+        <div class="tab"><div class="group upg"></div><div class="foot">${realQ ? `Add songs with <ha-icon icon="mdi:playlist-plus" style="--mdc-icon-size:16px;vertical-align:-3px"></ha-icon> on a track. Spotify doesn’t let remotes remove or reorder songs.` : "The rest of the playlist you started from this panel."}</div></div>
       </div>`;
     const $ = (s) => el.querySelector(s), seg = $(".spseg");
     const io = new IntersectionObserver((es) => es.forEach((e) => { // covers exist only while their row is on screen: bounded memory on this tablet
@@ -1088,24 +1122,27 @@ const Pages = {
       if (e.isIntersecting) { if (!th.querySelector("img") && th.dataset.src) { const im = new Image(); im.decoding = "async"; im.referrerPolicy = "no-referrer"; im.alt = ""; im.onload = () => th.classList.add("ld"); im.onerror = () => im.remove(); im.src = th.dataset.src; th.appendChild(im); } }
       else { th.querySelector("img")?.remove(); th.classList.remove("ld"); }
     }), { rootMargin: "160px 0px" });
-    const rowHtml = (it, i, btn, icon) => `<${btn ? "button" : "div"} class="row${btn ? " btn" : ""} spr" data-i="${i}"><span class="th" data-src="${esc(it.thumb)}"><ha-icon icon="${icon}"></ha-icon></span>
-      <span class="tx"><span class="nm">${esc(it.title)}</span>${kind(it.type) ? `<span class="sb">${kind(it.type)}</span>` : ""}</span></${btn ? "button" : "div"}>`;
-    const fill = (g, items, btn = true, icon = "mdi:playlist-music") => { // repaint only when the list changed
+    const isQ = (it) => canQ && /^spotify:(track|episode):/.test(it.id || "");
+    const rowHtml = (it, i, btn, icon, q) => `<${btn ? "button" : "div"} class="row${btn ? " btn" : ""} spr" data-i="${i}"><span class="th" data-src="${esc(it.thumb)}"><ha-icon icon="${icon}"></ha-icon></span>
+      <span class="tx"><span class="nm">${esc(it.title)}</span>${it.artist ? `<span class="sb ar">${esc(it.artist)}</span>` : kind(it.type) ? `<span class="sb">${kind(it.type)}</span>` : ""}</span>
+      ${q && isQ(it) ? `<span class="qa" role="button" aria-label="Add to Up Next"><ha-icon icon="mdi:playlist-plus"></ha-icon></span>` : ""}</${btn ? "button" : "div"}>`;
+    const fill = (g, items, btn = true, icon = "mdi:playlist-music", q = false) => { // repaint only when the list changed
       const sig = JSON.stringify(items.map((x) => x.id)); if (g._sig === sig) return; g._sig = sig; g._items = items;
       g.querySelectorAll(".th").forEach((t) => io.unobserve(t));
-      g.innerHTML = items.length ? items.map((it, i) => rowHtml(it, i, btn, icon)).join("") : "";
+      g.innerHTML = items.length ? items.map((it, i) => rowHtml(it, i, btn, icon, q)).join("") : "";
       g.querySelectorAll(".th").forEach((t) => io.observe(t));
     };
     const skel = (g) => { g._sig = "sk"; g.innerHTML = '<div class="row" style="min-height:64px"><span class="sk" style="width:48px;height:48px;border-radius:10px"></span><span class="sk" style="flex:1;height:16px"></span></div>'.repeat(5); };
     const empty = (g, msg) => { g._sig = "empty:" + msg; g._items = []; g.innerHTML = `<div class="spempty">${esc(msg)}</div>`; };
     let noteT = null;
     const note = (msg) => { $(".note").textContent = msg; clearTimeout(noteT); noteT = setTimeout(() => { $(".note").textContent = ""; }, 4000); };
-    // tabs (Up Next only exists while it can be derived)
+    // tabs (without the queue service, Up Next only exists while it can be derived)
     let tab = 0, hasUp = false;
-    const setTab = (i) => { tab = i; seg.style.setProperty("--i", i); el.querySelectorAll(".tabs > .tab").forEach((t, k) => t.classList.toggle("on", k === i)); if (i === 1) loadRecent(); };
+    const setTab = (i) => { tab = i; seg.style.setProperty("--i", i); el.querySelectorAll(".tabs > .tab").forEach((t, k) => t.classList.toggle("on", k === i)); if (i === 1) loadRecent(); if (i === 2) loadQueue(); };
     seg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { haptic(); setTab(+b.dataset.i); }));
     const setUp = (items) => {
-      hasUp = items.length > 0; seg.classList.toggle("two", !hasUp); seg.style.setProperty("--n", hasUp ? 3 : 2);
+      hasUp = realQ || items.length > 0; seg.classList.toggle("two", !hasUp); seg.style.setProperty("--n", hasUp ? 3 : 2);
+      if (realQ) return;
       if (hasUp) fill($(".upg"), items, false, "mdi:music-note"); else if (tab === 2) setTab(0);
     };
     setUp([]);
@@ -1131,10 +1168,24 @@ const Pages = {
         if (!alive) return;
         if (err) { empty(g, "Couldn’t load your recent tracks. Try again in a moment."); return; }
         const seen = new Set(), uniq = items.filter((x) => !seen.has(x.id) && seen.add(x.id)).slice(0, 24);
-        if (!uniq.length) empty(g, "Nothing played recently."); else fill(g, uniq, true, "mdi:music-note");
+        if (!uniq.length) empty(g, "Nothing played recently."); else fill(g, uniq, true, "mdi:music-note", true);
       });
     };
-    const paintRecent = () => { const r = SP.mem().recent || []; $(".rcw").style.display = r.length ? "" : "none"; if (r.length) fill($(".rcg"), r); };
+    const paintRecent = () => { const r = SP.mem().recent || []; $(".rcw").style.display = r.length ? "" : "none"; if (r.length) fill($(".rcg"), r, true, "mdi:playlist-music", true); };
+    // v4.11 Up Next: Spotify's real queue (panel_spotify.queue), reloaded when the track changes or after an add
+    let qKey = null, qSeq = 0;
+    const loadQueue = (force) => {
+      if (!realQ) return;
+      const g = $(".upg"), st = state();
+      if (!(st && ["playing", "paused"].includes(st.state) && feat(st, MPF.PLAY_MEDIA))) { qKey = null; empty(g, "Up Next appears once Spotify is playing on a device."); return; }
+      const key = st.attributes.media_content_id || ""; if (!force && key === qKey) return; qKey = key;
+      if (!g._sig || g._sig.startsWith("empty:")) skel(g);
+      const seq = ++qSeq;
+      SPX.ask("queue").then((r) => {
+        if (!alive || seq !== qSeq) return;
+        const items = r.queue || []; if (!items.length) empty(g, "Nothing up next."); else fill(g, items, false, "mdi:music-note");
+      }).catch((e) => { console.warn("panel: spotify queue", e); if (alive && seq === qSeq) { qKey = null; empty(g, "Couldn’t load Up Next. Try again in a moment."); } });
+    };
     // play: select the last used device first when there is no session, then play_media; close the sheet and ask HA for a fresh state
     const until = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 400)); } return fn(); };
     let busy = false;
@@ -1156,28 +1207,74 @@ const Pages = {
       } catch (e) { console.warn("panel: spotify play", e); if (alive) note("Open Spotify on a device, then try again."); }
       finally { busy = false; row?.classList.remove("busy"); }
     };
+    // v4.11 add to Up Next (Spotify adds it after anything already queued by hand, before the rest of the playlist/album)
+    const enqueue = async (it, b) => {
+      if (!it || b.classList.contains("busy") || b.classList.contains("done")) return; haptic();
+      if (!feat(state(), MPF.PLAY_MEDIA)) { note("Start Spotify on a device first."); return; }
+      b.classList.add("busy");
+      try {
+        await SPX.call("add_to_queue", { uri: it.id });
+        b.classList.add("done"); b.firstElementChild.setAttribute("icon", "mdi:check"); note(`Added “${it.title}” to Up Next.`);
+        setTimeout(() => { b.classList.remove("done"); b.firstElementChild.setAttribute("icon", "mdi:playlist-plus"); }, 2500);
+        qKey = null; if (tab === 2) loadQueue(true);
+      } catch (e) { console.warn("panel: spotify add to queue", e); note("Spotify couldn’t add that right now."); }
+      finally { b.classList.remove("busy"); }
+    };
     el.addEventListener("click", (e) => {
+      const qa = e.target.closest(".qa"); if (qa) { const r = qa.closest(".spr"); enqueue(r?.parentElement?._items?.[+r.dataset.i], qa); return; }
       const r = e.target.closest("button.spr"); if (r) { const g = r.parentElement; play(g._items?.[+r.dataset.i], r); return; }
-      if (e.target.closest("[data-a=dev]")) { haptic(); Sheet.push({ type: "devices", entity: ent }); }
+      if (e.target.closest("[data-a=dev]")) { haptic(); Sheet.push({ type: "devices", entity: ent }); return; }
+      if (e.target.closest("[data-a=sleep]")) { haptic(); Sheet.push({ type: "sleep", entity: ent }); }
     });
-    // Up Next: the tracks after the current one in the context started from the panel; hidden with shuffle on, or when the track isn't found
+    // Up Next without the queue service: the tracks after the current one in the context started from the panel; hidden with shuffle on, or when the track isn't found
     let upKey = null;
     const derive = (hass) => {
+      if (realQ) return;
       const st = hass.states[ent], a = st?.attributes || {}, ctx = SP.mem().ctx, cur = a.media_content_id;
       const ok = !!ctx && !!cur && a.shuffle !== true && ["playing", "paused"].includes(st?.state) && feat(st, MPF.BROWSE_MEDIA);
       const key = ok ? `${ctx.id}|${cur}` : ""; if (key === upKey) return; upKey = key;
       if (!ok) { setUp([]); return; }
       SP.list(ent, ctx.id, ctx.type, (items) => { if (!alive || upKey !== key || !items) return; const i = items.findIndex((x) => x.id === cur); setUp(i >= 0 ? items.slice(i + 1, i + 21) : []); });
     };
-    return { title: "Spotify", el, destroy() { alive = false; io.disconnect(); clearTimeout(noteT); }, sync(hass) {
+    const paintSleep = (hass) => { const v = $(".slv"); if (!v) return; const t = SLEEP.label(hass) || "Off"; if (v.textContent !== t) v.textContent = t; };
+    const sleepT = hasSleep ? setInterval(() => paintSleep(Panel.hass), 15000) : null;
+    return { title: "Spotify", el, destroy() { alive = false; io.disconnect(); clearTimeout(noteT); clearInterval(sleepT); }, sync(hass) {
       const st = hass.states[ent], a = st?.attributes || {}, active = st && !["off", "idle", "unavailable", "standby"].includes(st.state);
-      const dl = active && a.source ? `Playing on ${a.source}` : "Choose a Device"; if ($(".row .lbl").textContent !== dl) $(".row .lbl").textContent = dl;
-      paintRecent();
+      const dl = active && a.source ? `Playing on ${a.source}` : "Choose a Device"; if ($(".dl").textContent !== dl) $(".dl").textContent = dl;
+      paintRecent(); paintSleep(hass);
       if (can()) { loadPlaylists(); if (tab === 1) loadRecent(); }
       else if (SP.cache.get(PL)) loadPlaylists();
       else if (!$(".plg")._sig) empty($(".plg"), "Playlists appear once Spotify is playing on a device.");
       derive(hass);
+      if (tab === 2) loadQueue();
     } };
+  },
+
+  /* v4.11 Sleep Timer (Podcasts / Clock "When Timer Ends: Stop Playing"): N minutes fades out and pauses; End of Track pauses as the song ends */
+  sleep() {
+    const el = document.createElement("div");
+    el.innerHTML = `<div class="sub"></div><div class="group">
+        <button class="row btn" data-m="0"><span class="lbl">Off</span><ha-icon class="chk" icon="mdi:check"></ha-icon></button>
+        ${SLEEP.opts.map(([m, l]) => `<button class="row btn" data-m="${m}"><span class="lbl">${l}</span><ha-icon class="chk" icon="mdi:check"></ha-icon></button>`).join("")}
+      </div><div class="foot">When the timer ends, the music fades out over 30 seconds and pauses. The volume then goes back to where it was.</div>`;
+    let pick = null; // optimistic choice until HA's timer agrees (4 s)
+    el.querySelector(".group").addEventListener("click", (e) => {
+      const r = e.target.closest("[data-m]"); if (!r) return; haptic();
+      const m = +r.dataset.m; pick = { m, until: Date.now() + 4000 }; paint(Panel.hass);
+      SLEEP.set(m).catch((err) => { console.warn("panel: sleep timer", err); pick = null; paint(Panel.hass); });
+    });
+    const paint = (hass) => {
+      const on = SLEEP.left(hass) != null, st = hass.states[Media.card?._config?.entity];
+      let cur = !on ? 0 : SLEEP.isEot(hass) ? -1 : +(Prefs.get("sleepPick") ?? 0) || 0;
+      if (on && cur === 0) cur = null; // running, but set elsewhere: no preset to tick
+      if (pick && Date.now() < pick.until) cur = pick.m; else pick = null;
+      el.querySelectorAll("[data-m]").forEach((r) => r.classList.toggle("sel", +r.dataset.m === cur));
+      const eotRow = el.querySelector('[data-m="-1"]'); eotRow.style.display = st?.attributes?.media_duration || SLEEP.isEot(hass) ? "" : "none";
+      const lab = SLEEP.label(hass), sub = !on ? "" : SLEEP.isEot(hass) ? "Music pauses at the end of this track." : `Music stops in ${lab}.`;
+      const s = el.querySelector(".sub"); if (s.textContent !== sub) s.textContent = sub;
+    };
+    const t = setInterval(() => paint(Panel.hass), 15000);
+    return { title: "Sleep Timer", el, destroy() { clearInterval(t); }, sync: paint };
   },
 
   /* Play On: Spotify Connect devices (the output-device control of a volume view) */
@@ -1651,6 +1748,8 @@ class PanelHeroCard extends PanelBase {
       const h = this._hass, bl = "input_select.panel_backlight_override", hasBL = !!(h?.states[bl] && h?.states["input_number.panel_backlight_pct"]);
       Menu.open($(".opt").getBoundingClientRect(), [
         { label: "Show Idle Screen Now", icon: "mdi:clock-outline", run: () => Ambient.show(true) },
+        ...(SLEEP.has(h) && Media.card ? [{ label: SLEEP.label(h) ? `Sleep Timer: ${SLEEP.label(h)}` : "Sleep Timer", icon: "mdi:power-sleep",
+          run: (r) => Sheet.open({ type: "sleep", entity: Media.card._config.entity }, r) }] : []),
         "sep",
         { label: "Dim at Night", icon: "mdi:weather-night", on: !!Prefs.get("nightDim"), run: () => Prefs.set("nightDim", !Prefs.get("nightDim")) },
         ...(hasBL ? [{ label: "Auto-Brightness", icon: "mdi:brightness-auto", on: h.states[bl].state !== "Manual",
@@ -1838,6 +1937,58 @@ class PanelMediaCard extends PanelBase {
     el.textContent = msg; el.classList.add("swap");
     this._flashT = setTimeout(() => { el.textContent = this._flashPrev; this._flashPrev = undefined; el.classList.remove("swap"); }, 2600);
   }
+  /* v4.11 shuffle / repeat: optimistic for 8 s (or until HA agrees), like play/pause */
+  _modeVal(k) {
+    const o = this._mo?.[k], real = k === "shuffle" ? this._st?.attributes.shuffle === true : this._st?.attributes.repeat || "off";
+    if (o && Date.now() < o.until && o.v !== real) return o.v;
+    if (o) delete this._mo[k];
+    return real;
+  }
+  _mode(k, v) {
+    (this._mo ||= {})[k] = { v, until: Date.now() + 8000 }; this._update();
+    const svc = k === "shuffle" ? ["shuffle_set", { shuffle: v }] : ["repeat_set", { repeat: v }];
+    this._svc(svc[0], svc[1], () => { delete this._mo[k]; this._update(); this._flash("Spotify couldn’t do that right now"); });
+  }
+  _paintModes(active) {
+    const $ = (s) => this._root.querySelector(s), sh = this._modeVal("shuffle"), rp = this._modeVal("repeat");
+    const bs = $("[data-a=shuffle]"), br = $("[data-a=repeat]");
+    bs.classList.toggle("act", sh); bs.setAttribute("aria-pressed", String(sh)); bs.classList.toggle("off", !(active && feat(this._st, MPF.SHUFFLE_SET)));
+    br.classList.toggle("act", rp !== "off"); br.classList.toggle("off", !(active && feat(this._st, MPF.REPEAT_SET)));
+    const ri = rp === "one" ? "mdi:repeat-once" : "mdi:repeat"; if (br.firstElementChild.getAttribute("icon") !== ri) br.firstElementChild.setAttribute("icon", ri);
+    br.setAttribute("aria-label", rp === "one" ? "Repeat one" : rp === "all" ? "Repeat all" : "Repeat off");
+  }
+  /* v4.11 Like (Liked Songs): status from panel_spotify.library_status per song (cached); saving needs user-library-modify, which HA's Spotify link doesn't grant until re-linked */
+  _likeSync(a, active) {
+    const b = this._root.querySelector(".lk"), id = active && SPX.has("library_status") && /^spotify:(track|episode):/.test(a.media_content_id || "") ? a.media_content_id : null;
+    b.classList.toggle("hide", !id);
+    if (id === this._likeId) return;
+    this._likeId = id; this._liked = id && SPX.liked.has(id) ? SPX.liked.get(id) : null; this._paintLike();
+    if (!id || this._liked != null) return;
+    SPX.ask("library_status", { uri: id }).then((r) => { SPX.canSave = !!r.can_save; SPX.liked.set(id, !!r.saved); if (this._likeId === id) { this._liked = !!r.saved; this._paintLike(); } })
+      .catch((e) => console.warn("panel: liked status", e));
+  }
+  _paintLike() {
+    const b = this._root.querySelector(".lk"), on = this._liked === true;
+    b.classList.toggle("on", on); b.classList.toggle("wait", this._liked == null); b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", on ? "Remove from Liked Songs" : "Add to Liked Songs");
+    b.firstElementChild.setAttribute("icon", on ? "mdi:heart" : "mdi:heart-outline");
+  }
+  _like() {
+    const id = this._likeId; if (!id || this._liked == null) return; haptic();
+    if (SPX.canSave === false) { this._flash("Re-link Spotify in Home Assistant to use Like"); return; }
+    const want = !this._liked, b = this._root.querySelector(".lk");
+    this._liked = want; SPX.liked.set(id, want); this._paintLike();
+    if (want && !REDUCED) { b.classList.remove("pop"); void b.offsetWidth; b.classList.add("pop"); }
+    SPX.call("set_saved", { uri: id, saved: want }).catch((e) => {
+      console.warn("panel: like", e); SPX.liked.set(id, !want);
+      if (this._likeId === id) { this._liked = !want; this._paintLike(); }
+      if (/needs_library_access/.test(e?.message || "")) { SPX.canSave = false; this._flash("Re-link Spotify in Home Assistant to use Like"); } else this._flash("Spotify couldn’t do that right now");
+    });
+  }
+  _sleepPaint() {
+    const z = this._root.querySelector(".zz"), lab = SLEEP.label(this._hass), on = !!lab && !this._rest;
+    z.classList.toggle("on", on); if (on && z.lastElementChild.textContent !== lab) z.lastElementChild.textContent = lab;
+  }
   _build() {
     this._root.innerHTML = `<style>${HOST}${GLASS}${SLIDER_CSS}
       .glass { height:100%; padding: 20px 24px 20px; display:flex; flex-direction:column; --sl-track: var(--card-fill, rgba(255,255,255,.2)); --sl-fill: var(--card-strong, rgba(255,255,255,.92)); }
@@ -1874,7 +2025,25 @@ class PanelMediaCard extends PanelBase {
       .prog .sld.drag .fl { transition: none; }
       .times { display:flex; justify-content:space-between; font-size: 13px; font-weight: 600; margin-top: 4px; transition: color .2s var(--ease-out); }
       .prog:has(.drag) .times { color: var(--card-fg, #fff); font-weight: 700; }
-      .ctl { flex:1; display:flex; align-items:center; justify-content:center; gap: 40px; }
+      /* v4.11: shuffle and repeat flank the transport at the progress bar's ends (as in Music's Up Next header, on the card for one tap) */
+      .ctl { flex:1; display:grid; grid-template-columns: var(--btn-s) minmax(0, 1fr) var(--btn-s); align-items:center; }
+      .ctl .mid { display:flex; align-items:center; justify-content:center; gap: 40px; min-width:0; }
+      .ib.sm { width: var(--btn-s); height: var(--btn-s); border-radius: 12px; color: var(--card-fg-2); transition: background-color .25s var(--ease-out), color .25s var(--ease-out); }
+      .ib.sm ha-icon { --mdc-icon-size: 24px; }
+      .ib.sm.act { background: var(--card-fg, #fff); color: var(--card-bg-ink, #1d1d1f); }
+      /* v4.11 Like: heart under the title block; filled = in Liked Songs */
+      .lk { width: var(--btn-s); height: var(--btn-s); margin: 6px 0 -10px -10px; border-radius: 22px; display:flex; align-items:center; justify-content:center; color: var(--card-fg-2); }
+      .lk ha-icon { --mdc-icon-size: 26px; transition: transform var(--dur-bouncy) var(--spring-bouncy); }
+      .lk.on { color: var(--card-fg, #fff); }
+      .lk.pop ha-icon { animation: lkpop var(--dur-bouncy) var(--spring-bouncy); }
+      @keyframes lkpop { from { transform: scale(.6); } to { transform: none; } }
+      .lk:active { background: var(--card-fill-2, rgba(255,255,255,.12)); }
+      .lk.hide, .glass.rest .lk { display:none; }
+      .lk.wait { opacity:.4; }
+      /* v4.11 sleep timer running: moon + time left after the headline */
+      .cap .zz { display:none; align-items:center; gap: 4px; flex-shrink:0; text-transform:none; letter-spacing:0; font-weight: 600; font-size: 15px; }
+      .cap .zz.on { display:flex; }
+      .cap .zz ha-icon { --mdc-icon-size: 16px; color: inherit; }
       .ib { width: var(--btn-l); height: var(--btn-l); border-radius: 28px; display:flex; align-items:center; justify-content:center; }
       .ib ha-icon { --mdc-icon-size: 36px; }
       .ib.play { width: 64px; height: 64px; border-radius: 32px; }
@@ -1906,17 +2075,22 @@ class PanelMediaCard extends PanelBase {
       .glass.rest .vol > ha-icon, .glass.rest .vol .sld { visibility:hidden; }
     </style>
     <div class="glass"><div class="tint"><i class="t1"></i><i class="t2"></i></div>
-      <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="on"></span></div>
+      <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="zz" aria-label="Sleep timer"><ha-icon icon="mdi:power-sleep"></ha-icon><span></span></span><span class="on"></span></div>
       <div class="top">
         <div class="art paused"><ha-icon icon="mdi:music-note"></ha-icon><div class="a1"></div><div class="a2"></div></div>
-        <div class="meta"><div class="t"></div><div class="ar muted"></div><div class="al muted"></div></div>
+        <div class="meta"><div class="t"></div><div class="ar muted"></div><div class="al muted"></div>
+          <button class="lk press hide" aria-label="Add to Liked Songs" aria-pressed="false"><ha-icon icon="mdi:heart-outline"></ha-icon></button></div>
       </div>
       <div class="prog"><div class="sld thin" role="slider" aria-label="Playback position"><div class="tr"><div class="fl"></div></div></div><div class="times muted"><span class="cur"></span><span class="dur"></span></div></div>
       <div class="ctl">
-        <button class="ib press" data-a="prev" aria-label="Previous"><ha-icon icon="mdi:rewind"></ha-icon></button>
-        <button class="ib play press" data-a="play" aria-label="Play or pause"><ha-icon icon="mdi:play"></ha-icon></button>
-        <button class="ib press" data-a="next" aria-label="Next"><ha-icon icon="mdi:fast-forward"></ha-icon></button>
-        <button class="resume press"><ha-icon icon="mdi:play"></ha-icon><span></span></button>
+        <button class="ib sm press" data-a="shuffle" aria-label="Shuffle" aria-pressed="false"><ha-icon icon="mdi:shuffle-variant"></ha-icon></button>
+        <div class="mid">
+          <button class="ib press" data-a="prev" aria-label="Previous"><ha-icon icon="mdi:rewind"></ha-icon></button>
+          <button class="ib play press" data-a="play" aria-label="Play or pause"><ha-icon icon="mdi:play"></ha-icon></button>
+          <button class="ib press" data-a="next" aria-label="Next"><ha-icon icon="mdi:fast-forward"></ha-icon></button>
+          <button class="resume press"><ha-icon icon="mdi:play"></ha-icon><span></span></button>
+        </div>
+        <button class="ib sm press" data-a="repeat" aria-label="Repeat"><ha-icon icon="mdi:repeat"></ha-icon></button>
       </div>
       <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="sld thin" role="slider" aria-label="Volume"><div class="tr"><div class="fl"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
         <button class="rb lst press" aria-label="Spotify library"><ha-icon icon="mdi:playlist-music"></ha-icon></button>
@@ -1924,7 +2098,9 @@ class PanelMediaCard extends PanelBase {
     </div>`;
     const $ = (s) => this._root.querySelector(s);
     this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () =>
-      ({ play: () => { haptic(); const fail = () => { this._update(); this._flash("Spotify couldn’t do that right now"); }; Media.toggle(this._config.entity, Media.isPlaying(this._st), fail); this._update(); }, prev: () => this._prev(), next: () => this._svc("media_next_track") })[b.dataset.a]()));
+      ({ play: () => { haptic(); const fail = () => { this._update(); this._flash("Spotify couldn’t do that right now"); }; Media.toggle(this._config.entity, Media.isPlaying(this._st), fail); this._update(); }, prev: () => this._prev(), next: () => this._svc("media_next_track"),
+         shuffle: () => this._mode("shuffle", !this._modeVal("shuffle")), repeat: () => this._mode("repeat", { off: "all", all: "one", one: "off" }[this._modeVal("repeat")] || "all") })[b.dataset.a]()));
+    $(".lk").addEventListener("click", () => this._like());
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
     const lib = (r) => Sheet.open({ type: "spotify", entity: this._config.entity }, r);
     $(".lst").addEventListener("click", () => { haptic(); lib($(".lst").getBoundingClientRect()); });
@@ -1998,6 +2174,7 @@ class PanelMediaCard extends PanelBase {
   }
   _progress() {
     if (!this._built) return;
+    this._sleepPaint();
     if (!this._st || this._pdrag) return;
     const a = this._st.attributes, p = this._pos(a);
     this._showProg(a.media_duration, p);
@@ -2051,6 +2228,7 @@ class PanelMediaCard extends PanelBase {
     $(".play ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
     $(".art").classList.toggle("paused", !playing);
     for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
+    this._paintModes(active); this._likeSync(a, active);
     $(".route").classList.toggle("cta", !active && !rest);
     const art = active ? a.entity_picture : rest ? L.art || null : null;
     if (art !== this._art) {
