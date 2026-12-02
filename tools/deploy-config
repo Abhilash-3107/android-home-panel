@@ -42,5 +42,5 @@ esac
 if [ "$ACTION" != "none" ] && [ "${KIOSK_RELOAD:-1}" = "1" ]; then
   sleep 5; for i in $(seq 1 60); do tools/ha GET /api/ 2>/dev/null | grep -q "API running" && break; sleep 3; done
   sleep 10   # let integrations load so the first paint has data
-  adb shell "su -c 'pidof de.ozerov.fully >/dev/null && { am force-stop de.ozerov.fully; sleep 1; monkey -p de.ozerov.fully -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; echo kiosk reloaded; } || echo kiosk not running'"
+  adb shell "su -c 'pidof de.ozerov.fully >/dev/null && { am force-stop de.ozerov.fully; sleep 1; am start -n de.ozerov.fully/.FullyActivity >/dev/null 2>&1; sleep 3; pidof de.ozerov.fully >/dev/null && echo kiosk reloaded || echo KIOSK DID NOT RESTART; } || echo kiosk not running'"
 fi
