@@ -1,4 +1,4 @@
-"""Panel Spotify helpers (tablet-panel v4.11.0).
+"""Panel Spotify helpers (tablet-panel v4.18.1).
 
 Services (all use the Spotify integration's own client and OAuth session; no credentials here):
 - play_in_album {track}: plays the track inside its album (Spotify "offset"), so Next continues with the album
@@ -8,6 +8,9 @@ Services (all use the Spotify integration's own client and OAuth session; no cre
 - add_to_queue {uri}: POST /me/player/queue (tracks and episodes only; Spotify can't remove or reorder) (v4.11).
 - library_status {uri} -> {saved, can_save}: is it in Liked Songs; can_save = the token has user-library-modify (v4.11).
 - set_saved {uri, saved}: save to / remove from the library (PUT/DELETE /me/library, Feb 2026 API) (v4.11).
+- refresh: refreshes the Spotify state now (coordinator.async_refresh, NOT the debounced async_request_refresh that
+  update_entity uses: that one runs the first call at once and holds later ones for a 10 s cooldown, so a refresh asked
+  1 s after a song change waited ~10 s and the new title/art showed late) (v4.18.1).
 - request_library_access: starts the Spotify integration's re-authentication so the owner can grant
   user-library-modify (HA's Spotify integration does not ask for it).
 
@@ -18,6 +21,7 @@ would break playback until the re-link.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -124,7 +128,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 raise HomeAssistantError(f"Spotify couldn't play {track}: {err}") from err
             _LOGGER.warning("panel_spotify: album play failed (%s), playing the track alone", err)
             await client.start_playback(uris=[track], **kwargs)
-        await data.coordinator.async_request_refresh()
+        # v4.18.1: like HA's own player commands: wait for Spotify to switch, then refresh directly (the debounced
+        # request_refresh fired before the switch and pushed the panel's follow-up refreshes ~10 s out)
+        await asyncio.sleep(0.6)
+        await data.coordinator.async_refresh()
 
     async def queue(call: ServiceCall) -> ServiceResponse:
         client = _entry().runtime_data.coordinator.client
@@ -165,6 +172,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         except Exception as err:
             raise HomeAssistantError(f"Spotify couldn't change the library: {err}") from err
 
+    async def refresh(call: ServiceCall) -> None:
+        await _entry().runtime_data.coordinator.async_refresh()
+
     async def request_library_access(call: ServiceCall) -> None:
         entry = _entry()
         if _can_save(entry):
@@ -177,4 +187,5 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.services.async_register(DOMAIN, "library_status", library_status, schema=URI_SCHEMA, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "set_saved", set_saved, schema=SAVE_SCHEMA)
     hass.services.async_register(DOMAIN, "request_library_access", request_library_access)
+    hass.services.async_register(DOMAIN, "refresh", refresh)
     return True

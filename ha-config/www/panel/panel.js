@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.18.0";
+const PANEL_VERSION = "4.18.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -588,7 +588,14 @@ const Media = {
   opt: null,
   call(entity, s, d = {}) { return Promise.resolve(Panel.hass?.callService("media_player", s, { entity_id: entity, ...d }, undefined, false)); },
   /* HA only learns of a change on its next poll (10 s fast poll in packages/panel.yaml): ask for a fresh state at +1 s and +4 s */
-  refreshSoon(entity) { [1000, 4000].forEach((ms) => setTimeout(() => Promise.resolve(Panel.hass?.callService("homeassistant", "update_entity", { entity_id: entity }, undefined, false)).catch(() => {}), ms)); },
+  /* v4.18.1: panel_spotify.refresh is a direct refresh; update_entity is debounced (first call at once, later ones held for a 10 s cooldown),
+     so after a command that itself refreshed, the +1 s / +4 s refreshes used to land ~10 s late and the new song's art showed late */
+  refreshSoon(entity) {
+    const direct = !!Panel.hass?.services?.panel_spotify?.refresh;
+    (direct ? [700, 2000, 4500] : [1000, 4000]).forEach((ms) => setTimeout(() => Promise.resolve(direct
+      ? Panel.hass?.callService("panel_spotify", "refresh", {}, undefined, false)
+      : Panel.hass?.callService("homeassistant", "update_entity", { entity_id: entity }, undefined, false)).catch(() => {}), ms));
+  },
   /* play/pause with an optimistic glyph held for 12 s (like the volume lock) unless the state agrees sooner */
   // v4.8.2: the Now Playing card uses this too (glyph, Paused headline, art scale and progress flip on the tap, not 1-2 s later when HA hears back)
   /* v4.8.3: explicit media_play / media_pause from what the UI shows, never media_play_pause: HA picks play vs pause from its own state,
