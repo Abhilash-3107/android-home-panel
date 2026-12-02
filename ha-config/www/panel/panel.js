@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.10.2";
+const PANEL_VERSION = "4.10.3";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1547,8 +1547,8 @@ const VolHUD = {
     document.body.appendChild(this.el);
     this.root = this.el.attachShadow({ mode: "open" });
     this.root.innerHTML = `<style>
-      :host { position:fixed; top: 14px; left: 96px; z-index: 16; pointer-events:none; } /* v4.10.2: under the keys (top edge, left side as mounted) */
-      .hud { position:relative; width: 220px; height: 44px; border-radius: 22px; overflow:hidden; transform-origin: 0 50%;
+      :host { position:fixed; top: 14px; left: 153px; z-index: 16; pointer-events:none; } /* v4.10.3: centred under the volume rocker, measured by touch: x 161-305 CSS px (241-458 phys) */
+      .hud { position:relative; width: 160px; height: 44px; border-radius: 22px; overflow:hidden; transform-origin: 0 50%;
              background: rgba(44,44,48,.62); backdrop-filter: blur(30px) saturate(180%); -webkit-backdrop-filter: blur(30px) saturate(180%);
              box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), 0 12px 34px rgba(0,0,0,.3);
              opacity:0; transform: translateY(-58px) scale(.9); transition: transform .3s var(--ease-out, ease), opacity .2s ease; }
@@ -1569,7 +1569,7 @@ const VolHUD = {
     v = clamp(Math.round(v), 0, 100); this.v = v;
     $(".fl").style.transform = `scaleX(${v / 100})`;
     $("ha-icon").setAttribute("icon", v === 0 ? "mdi:volume-off" : v < 34 ? "mdi:volume-low" : v < 67 ? "mdi:volume-medium" : "mdi:volume-high");
-    hud.classList.toggle("lit", v >= 17); // the fill covers the glyph (14 + 22 px of 220)
+    hud.classList.toggle("lit", v >= 23); // the fill covers the glyph (14 + 22 px of 160)
     hud.setAttribute("aria-valuenow", v);
     this.el.classList.toggle("nt", Veil.night());
     if (on && was === v && (v === 0 || v === 100) && !REDUCED) { hud.classList.add("str"); setTimeout(() => hud.classList.remove("str"), 140); } // pushed past the end
