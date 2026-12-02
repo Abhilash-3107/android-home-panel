@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.16.1";
+const PANEL_VERSION = "4.17.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2032,8 +2032,19 @@ class PanelMediaCard extends PanelBase {
     };
     if (!this._libOn) { // first paint after flipping: wire the taps once
       this._libOn = true;
-      if (!L._wired) { L._wired = true; L.addEventListener("click", (e) => this._libTap(e)); }
+      if (!L._wired) {
+        L._wired = true; L.addEventListener("click", (e) => this._libTap(e));
+        this._root.querySelector(".lsg").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (!b || b.dataset.t === this._tab) return;
+          haptic(); this._tab = b.dataset.t; const m = SP.mem(); m.tab = this._tab; SP.save(m); L.scrollTop = 0; this._update(); });
+        this._root.querySelector(".rte").addEventListener("click", (e) => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, e.currentTarget.getBoundingClientRect()); });
+      }
     }
+    // tabs: Up Next only with a session; the last choice is remembered (default Up Next while playing)
+    const avail = ["up", "rp", "pl"].filter((k) => k !== "up" || (sess && SPX.has("queue")));
+    let tab = this._tab || SP.mem().tab || "up"; if (!avail.includes(tab)) tab = avail[0];
+    if (L.dataset.tab !== tab) L.dataset.tab = tab;
+    const sg = this._root.querySelector(".lsg"); sg.style.setProperty("--n", avail.length); sg.style.setProperty("--i", avail.indexOf(tab));
+    sg.querySelectorAll("[data-t]").forEach((b) => { b.classList.toggle("hide", !avail.includes(b.dataset.t)); b.classList.toggle("on", b.dataset.t === tab); b.setAttribute("aria-selected", String(b.dataset.t === tab)); });
     // Up Next (needs a session)
     const qk = active && sess && SPX.has("queue") ? a.media_content_id || "" : null;
     if (qk !== this._upKey) {
@@ -2049,7 +2060,9 @@ class PanelMediaCard extends PanelBase {
     load(RP, "rp", (items) => { const seen = new Set(); sec("rp", items.filter((x) => !seen.has(x.id) && seen.add(x.id)).slice(0, 15), { tap: true, q: true, icon: "mdi:music-note" }); });
     if (!browse && !SP.cache.get(RP)) sec("rp", SP.mem().recent || [], { tap: true, q: true, icon: "mdi:playlist-music" }); // no session: what was started from this panel (kept on the tablet); a tap wakes the last device
     load(PL, "pl", (items) => sec("pl", items, { tap: true, icon: "mdi:playlist-music" }));
-    const n = L.querySelector(".lnote"), msg = !browse && !SP.cache.get(PL) ? "Your playlists appear once Spotify is playing on a device." : "";
+    const shown = L.querySelector(`[data-k=${tab}] .ul`)._items, n = L.querySelector(".lnote");
+    const msg = tab === "pl" && !browse && !SP.cache.get(PL) ? "Your playlists appear once Spotify is playing on a device."
+      : shown && !shown.length ? { up: "Nothing up next.", rp: "Nothing played recently.", pl: "No playlists to show." }[tab] : "";
     if (n.textContent !== msg && !this._noteT) n.textContent = msg;
   }
   _libNote(msg) { const n = this._root.querySelector(".lnote"); n.textContent = msg; clearTimeout(this._noteT); this._noteT = setTimeout(() => { this._noteT = null; n.textContent = ""; this._update(); }, 3500); }
@@ -2174,11 +2187,24 @@ class PanelMediaCard extends PanelBase {
       .glass.cmp.flipped .vol { margin-top: 10px; }
       /* v4.16 the back's library: everything under the volume row scrolls (Up Next, Recently Played, Playlists); the controls above stay put */
       .lib { display:none; }
-      .glass.cmp.flipped .lib { display:block; flex:1; min-height:0; margin: 10px 0 -20px; padding: 8px 0 24px; overflow-y:auto; overscroll-behavior: contain;
+      .glass.cmp.flipped .lib { display:block; flex:1; min-height:0; margin: 6px 0 -20px; padding: 6px 0 24px; overflow-y:auto; overscroll-behavior: contain;
         touch-action: pan-y; scrollbar-width:none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 24px), transparent 100%); }
       .lib::-webkit-scrollbar { display:none; }
-      .ls { margin-top: 16px; } .ls:first-child { margin-top: 0; } .ls.none { display:none; }
-      .uh { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; margin: 0 0 4px; }
+      /* v4.17 one list at a time behind a segmented control (Up Next | Recent | Playlists), pinned above the scroller: no long scroll to reach Playlists */
+      .ls { display:none; } .uh { display:none; }
+      .lib[data-tab=up] [data-k=up], .lib[data-tab=rp] [data-k=rp], .lib[data-tab=pl] [data-k=pl] { display:block; }
+      .lsg { display:none; }
+      .glass.cmp.flipped .lsg { display:grid; grid-auto-flow: column; grid-auto-columns: 1fr; position:relative; flex-shrink:0; height: 38px; padding: 3px; margin-top: 14px;
+        border-radius: 12px; background: var(--card-fill, rgba(255,255,255,.12)); }
+      .lsg button { position:relative; z-index:1; font-size: 14px; font-weight: 600; text-align:center; border-radius: 9px; color: var(--muted); transition: color .2s var(--ease-out); }
+      .lsg button.on { color: var(--card-fg, #fff); }
+      .lsg button.hide { display:none; }
+      .lsg .sth { position:absolute; top:3px; bottom:3px; left:3px; width: calc((100% - 6px) / var(--n, 3)); border-radius: 9px; background: var(--card-fill-2, rgba(255,255,255,.2));
+        box-shadow: 0 2px 6px rgba(0,0,0,.12); transform: translateX(calc(100% * var(--i, 0))); transition: transform var(--dur-snappy) var(--spring-snappy); }
+      /* v4.17 resting back: no empty volume row or progress gap; Play On moves up beside the caption, Resume sits under the song */
+      .cbb.rte { display:none; } .glass.cmp.flipped.rest .cbb.rte { display:flex; }
+      .glass.cmp.flipped.rest .vol, .glass.cmp.flipped.rest .prog { display:none; }
+      .glass.cmp.flipped.rest .ctl { margin-top: 18px; }
       .ur { display:flex; align-items:center; gap: 12px; height: 52px; width:100%; border-radius: 10px; text-align:left; }
       button.ur:active { background: var(--card-fill-2, rgba(255,255,255,.12)); }
       .ur.busy { opacity:.5; }
@@ -2196,7 +2222,7 @@ class PanelMediaCard extends PanelBase {
       .ur .qa ha-icon { --mdc-icon-size: 22px; }
       .ur .qa.done { color: var(--ok, #30d158); }
       .glass.nosess .ur .qa { display:none; }
-      .lnote { font-size: 14px; font-weight: 500; padding: 12px 0 8px; }
+      .lnote { font-size: 14px; font-weight: 500; padding: 8px 0; }
       .lnote:empty { display:none; }
       .glass.cmp.flipped .lst { display:none; } /* the library is right here */
       /* while turning: no backdrop blur (Chromium drops or flickers backdrop-filter under 3D transforms); the opaque fill + tint stand in for ~0.5 s */
@@ -2262,7 +2288,8 @@ class PanelMediaCard extends PanelBase {
     <div class="glass"><div class="tint"><i class="t1"></i><i class="t2"></i></div>
       <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="zz" aria-label="Sleep timer"><ha-icon icon="mdi:power-sleep"></ha-icon><span></span></span><span class="on"></span>
         <span class="cb"><button class="cbb lk press hide" aria-label="Add to Liked Songs" aria-pressed="false"><ha-icon icon="mdi:heart-outline"></ha-icon></button>
-          <button class="cbb slp press" aria-label="Sleep Timer"><ha-icon icon="mdi:power-sleep"></ha-icon></button></span></div>
+          <button class="cbb slp press" aria-label="Sleep Timer"><ha-icon icon="mdi:power-sleep"></ha-icon></button>
+          <button class="cbb rte press" aria-label="Play On"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button></span></div>
       <div class="top">
         <div class="art paused"><ha-icon icon="mdi:music-note"></ha-icon><div class="a1"></div><div class="a2"></div></div>
         <div class="meta"><div class="t"></div><div class="ar muted"></div><div class="al muted"></div></div>
@@ -2281,6 +2308,7 @@ class PanelMediaCard extends PanelBase {
       <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="sld thin" role="slider" aria-label="Volume"><div class="tr"><div class="fl"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
         <button class="rb lst press" aria-label="Spotify library"><ha-icon icon="mdi:playlist-music"></ha-icon></button>
         <button class="rb route press" aria-label="Play on"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button></div>
+      <div class="lsg" role="tablist"><i class="sth"></i><button data-t="up" role="tab">Up Next</button><button data-t="rp" role="tab">Recent</button><button data-t="pl" role="tab">Playlists</button></div>
       <div class="lib">
         <div class="ls none" data-k="up"><div class="uh muted">Up Next</div><div class="ul"></div></div>
         <div class="ls none" data-k="rp"><div class="uh muted">Recently Played</div><div class="ul"></div></div>
