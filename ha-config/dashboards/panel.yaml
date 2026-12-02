@@ -40,8 +40,8 @@ views:
             delay: 0
             view_layout: { grid-area: hero }
 
-          # Now Playing collapses to a mini player when nothing plays (idle/off/no device, or paused > collapse_after s);
-          # the lights card then takes the freed height (v4.1). mini: false turns this off.
+          # Now Playing keeps its full size whatever plays (v4.7): with nothing playing it shows the last track, dimmed, with "Resume on <device>".
+          # collapse_after: how long the idle face's play/pause badge stays after pausing.
           - type: custom:panel-media-card
             entity: media_player.spotify
             collapse_after: 600

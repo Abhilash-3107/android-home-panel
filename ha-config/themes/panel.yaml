@@ -17,6 +17,8 @@ Panel Light:
   glass-line: "rgba(29, 29, 31, 0.1)"
   glass-shadow: "rgba(15, 30, 70, 0.14)"
   glass-solid: "#eef1f7"
+  # v4.7 lamp tile fill (translucent white, dark ink on it). Light: near-opaque so it separates from the white glass.
+  lamp-fill: "rgba(255, 255, 255, 0.96)"
   card-fg: "#1d1d1f"
   card-fg-2: "rgba(29, 29, 31, 0.72)"
   card-fg-3: "rgba(29, 29, 31, 0.4)"
@@ -99,6 +101,8 @@ Panel Dark:
   panel-fg-2: "rgba(255, 255, 255, 0.66)"
   panel-radius: 26px
   glass-bg: "rgba(255, 255, 255, 0.08)"
+  # v4.7 lamp tile fill: .72 (not .55) keeps the dark status ink >= 4.5:1 over the darkest wallpaper
+  lamp-fill: "rgba(255, 255, 255, 0.72)"
   glass-border: "rgba(255, 255, 255, 0.1)"
   glass-hi: "rgba(255, 255, 255, 0.2)"
   glass-sheen: "rgba(255, 255, 255, 0.1)"
