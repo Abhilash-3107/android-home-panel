@@ -1,0 +1,149 @@
+# Spotify sleep timer (tablet-panel v4.11.0). Set from the panel (⋯ → Sleep Timer, or the Spotify sheet).
+# script.panel_sleep_set {minutes}: 0 = off, -1 = end of the current track, N = N minutes.
+# N minutes: the music fades out over 30 s, pauses, and the volume goes back to where it was.
+# End of track: pauses ~2 s before the track ends (no fade); a skip re-aims it at the new track.
+
+timer:
+  panel_sleep:
+    name: Sleep Timer
+    icon: mdi:power-sleep
+    restore: true
+
+input_boolean:
+  panel_sleep_eot:
+    name: Sleep Timer at End of Track
+    icon: mdi:power-sleep
+
+input_number:
+  panel_sleep_volume:
+    name: Sleep Timer volume to restore
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+
+script:
+  panel_sleep_set:
+    alias: "Panel: set the sleep timer"
+    mode: restart
+    fields:
+      minutes:
+        description: "0 = off, -1 = end of track, otherwise minutes"
+        required: true
+        selector: { number: { min: -1, max: 240 } }
+    sequence:
+      # a fade in progress is cancelled and the volume put back
+      - if:
+          - condition: state
+            entity_id: script.panel_sleep_fade
+            state: "on"
+        then:
+          - action: script.turn_off
+            target: { entity_id: script.panel_sleep_fade }
+          - action: media_player.volume_set
+            target: { entity_id: media_player.spotify }
+            data: { volume_level: "{{ states('input_number.panel_sleep_volume') | float(50) / 100 }}" }
+            continue_on_error: true
+      - variables:
+          m: "{{ minutes | int(0) }}"
+      - choose:
+          - conditions: "{{ m == 0 }}"
+            sequence:
+              - action: timer.cancel
+                target: { entity_id: timer.panel_sleep }
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.panel_sleep_eot }
+          - conditions: "{{ m < 0 }}"
+            sequence:
+              - action: homeassistant.update_entity
+                target: { entity_id: media_player.spotify }
+                continue_on_error: true
+              - delay: 1
+              - variables:
+                  left: >-
+                    {% set e = 'media_player.spotify' %}
+                    {% set p = state_attr(e, 'media_position') | float(0) %}
+                    {% set u = state_attr(e, 'media_position_updated_at') %}
+                    {% if is_state(e, 'playing') and u %}{% set p = p + (now() - as_datetime(u)).total_seconds() %}{% endif %}
+                    {{ [ (state_attr(e, 'media_duration') | float(0)) - p - 2, 5 ] | max | int }}
+              - action: input_boolean.turn_on
+                target: { entity_id: input_boolean.panel_sleep_eot }
+              - action: timer.start
+                target: { entity_id: timer.panel_sleep }
+                data: { duration: "{{ left }}" }
+        default:
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.panel_sleep_eot }
+          - action: timer.start
+            target: { entity_id: timer.panel_sleep }
+            data: { duration: "{{ m * 60 }}" }
+
+  panel_sleep_fade:
+    alias: "Panel: sleep timer fade out"
+    mode: single
+    sequence:
+      - variables:
+          v0: "{{ state_attr('media_player.spotify', 'volume_level') | float(0.5) }}"
+      - action: input_number.set_value
+        target: { entity_id: input_number.panel_sleep_volume }
+        data: { value: "{{ (v0 * 100) | round(0) }}" }
+      - repeat:
+          count: 10
+          sequence:
+            - delay: 3
+            - action: media_player.volume_set
+              target: { entity_id: media_player.spotify }
+              data: { volume_level: "{{ (v0 * (10 - repeat.index) / 10) | round(2) }}" }
+              continue_on_error: true
+      - action: media_player.media_pause
+        target: { entity_id: media_player.spotify }
+        continue_on_error: true
+      - delay: 2
+      - action: media_player.volume_set
+        target: { entity_id: media_player.spotify }
+        data: { volume_level: "{{ v0 }}" }
+        continue_on_error: true
+
+automation:
+  - id: panel_sleep_timer_finished
+    alias: "Panel: sleep timer ends the music"
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data: { entity_id: timer.panel_sleep }
+    actions:
+      - variables:
+          eot: "{{ is_state('input_boolean.panel_sleep_eot', 'on') }}"
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.panel_sleep_eot }
+      - condition: state
+        entity_id: media_player.spotify
+        state: playing
+      - if: "{{ eot }}"
+        then:
+          - action: media_player.media_pause
+            target: { entity_id: media_player.spotify }
+        else:
+          - action: script.turn_on
+            target: { entity_id: script.panel_sleep_fade }
+
+  # "End of Track" follows a skip: aim at the end of the new track
+  - id: panel_sleep_timer_follows_track
+    alias: "Panel: end-of-track sleep timer follows a skip"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: media_player.spotify
+        attribute: media_content_id
+    conditions:
+      - condition: state
+        entity_id: input_boolean.panel_sleep_eot
+        state: "on"
+      - condition: state
+        entity_id: timer.panel_sleep
+        state: active
+      - "{{ trigger.to_state.attributes.media_content_id is not none }}"
+    actions:
+      - action: script.panel_sleep_set
+        data: { minutes: -1 }

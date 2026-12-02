@@ -5,3 +5,30 @@ play_in_album:
       example: "spotify:track:3Y4rUyw7XBCK6hGHCOt6rp"
       selector:
         text:
+queue:
+add_to_queue:
+  fields:
+    uri:
+      required: true
+      example: "spotify:track:3Y4rUyw7XBCK6hGHCOt6rp"
+      selector:
+        text:
+library_status:
+  fields:
+    uri:
+      required: true
+      example: "spotify:track:3Y4rUyw7XBCK6hGHCOt6rp"
+      selector:
+        text:
+set_saved:
+  fields:
+    uri:
+      required: true
+      example: "spotify:track:3Y4rUyw7XBCK6hGHCOt6rp"
+      selector:
+        text:
+    saved:
+      required: true
+      selector:
+        boolean:
+request_library_access:
