@@ -22,7 +22,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.1.1";
+const PANEL_VERSION = "4.1.2";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1293,7 +1293,11 @@ class PanelMediaCard extends PanelBase {
   }
   _update() {
     if (!this._built) return;
-    const st = (this._st = this._hass.states[this._config.entity]), a = st?.attributes || {}, $ = (s) => this._root.querySelector(s);
+    // ride out short Spotify outages (API timeouts mark the entity "unavailable" for one 30 s poll): keep the last good state for 2 min
+    const raw = this._hass.states[this._config.entity];
+    if (raw && raw.state !== "unavailable") this._good = { st: raw, t: Date.now() };
+    const held = raw?.state === "unavailable" && this._good && Date.now() - this._good.t < 120000;
+    const st = (this._st = held ? this._good.st : raw), a = st?.attributes || {}, $ = (s) => this._root.querySelector(s);
     const playing = st?.state === "playing", active = st && !["off", "idle", "unavailable", "standby"].includes(st.state);
     const hl = playing ? "Now Playing" : active ? "Paused" : "Spotify";
     if ($(".hl").textContent !== hl) $(".hl").textContent = hl;

@@ -16,7 +16,7 @@ setb showStatusBar false
 setb showNavigationBar false
 setb showActionBar false
 setb forceImmersive true
-setb reloadOnInternet true
+setb reloadOnInternet false   # HA is on localhost; reloading on every internet blip just blanks the panel (2026-12-02)
 sets reloadPageFailure 15
 setb waitInternetOnReload false
 setb enablePullToRefresh false
