@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.15.2";
+const PANEL_VERSION = "4.16.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -643,6 +643,20 @@ const SP = {
     m.recent = r.slice(0, 5); if (isContext) m.ctx = { id: it.id, type: it.type, title: it.title }; else delete m.ctx; this.save(m);
   },
   source(s) { const m = this.mem(); if (s && m.source !== s) { m.source = s; this.save(m); } return m.source; },
+  /* v4.16 shared by the Spotify sheet and the card's back. Play: with no session, select the last used device and wait (<= 9 s) for it;
+     a single track plays inside its album (panel_spotify.play_in_album). Throws on failure. */
+  async play(ent, it) {
+    const st = () => Panel.hass.states[ent];
+    if (!feat(st(), MPF.PLAY_MEDIA)) {
+      const src = this.mem().source || st()?.attributes.source_list?.[0]; if (!src) throw new Error("no device");
+      await Panel.hass.callService("media_player", "select_source", { entity_id: ent, source: src }, undefined, false);
+      const t0 = Date.now(); while (!feat(st(), MPF.PLAY_MEDIA) && Date.now() - t0 < 9000) await new Promise((r) => setTimeout(r, 400));
+      if (!feat(st(), MPF.PLAY_MEDIA)) throw new Error("no session");
+    }
+    if (/^spotify:track:/.test(it.id) && Panel.hass.services.panel_spotify?.play_in_album) await Panel.hass.callService("panel_spotify", "play_in_album", { track: it.id }, undefined, false);
+    else await Panel.hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: it.id, media_content_type: it.type }, undefined, false);
+    this.remember(it, /playlist|album/.test(it.type)); Media.refreshSoon(ent);
+  },
   browse(entity, id, type) {
     return Panel.hass.connection.sendMessagePromise({ type: "media_player/browse_media", entity_id: entity, ...(id ? { media_content_id: id, media_content_type: type || id } : {}) })
       .then((r) => (r.children || []).map((c) => ({ title: c.title, id: c.media_content_id, type: c.media_content_type, thumb: c.thumbnail || "", can_play: !!c.can_play })));
@@ -1194,22 +1208,11 @@ const Pages = {
       }).catch((e) => { console.warn("panel: spotify queue", e); if (alive && seq === qSeq) { qKey = null; empty(g, "Couldn’t load Up Next. Try again in a moment."); } });
     };
     // play: select the last used device first when there is no session, then play_media; close the sheet and ask HA for a fresh state
-    const until = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 400)); } return fn(); };
     let busy = false;
     const play = async (it, row) => {
       if (busy || !it) return; busy = true; haptic(); row?.classList.add("busy");
       try {
-        if (!feat(state(), MPF.PLAY_MEDIA)) {
-          const src = SP.mem().source || state()?.attributes.source_list?.[0];
-          if (!src) throw new Error("no device");
-          await Panel.hass.callService("media_player", "select_source", { entity_id: ent, source: src }, undefined, false);
-          if (!(await until(() => feat(state(), MPF.PLAY_MEDIA), 9000))) throw new Error("no session");
-        }
-        // a single track plays inside its album (custom_components/panel_spotify), so Next continues the album instead of stopping;
-        // Spotify can't start a song radio for remote controls (v4.9.4)
-        if (/^spotify:track:/.test(it.id) && Panel.hass.services.panel_spotify?.play_in_album) await Panel.hass.callService("panel_spotify", "play_in_album", { track: it.id }, undefined, false);
-        else await Panel.hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: it.id, media_content_type: it.type }, undefined, false);
-        SP.remember(it, /playlist|album/.test(it.type)); Media.refreshSoon(ent);
+        await SP.play(ent, it);
         if (alive && !p.stay) Sheet.close();
       } catch (e) { console.warn("panel: spotify play", e); if (alive) note("Open Spotify on a device, then try again."); }
       finally { busy = false; row?.classList.remove("busy"); }
@@ -2004,18 +2007,67 @@ class PanelMediaCard extends PanelBase {
     }, 165);
   }
   _flipIdle() { clearTimeout(this._fbT); if (this._flipped) this._fbT = setTimeout(() => this._turn(false), 45000); }
-  _upNext(a, active) { // the back's Up Next: the first 3 of Spotify's real queue, reloaded when the track changes
-    const w = this._root.querySelector(".upn"); if (!w) return;
-    const key = this._flipped && active && SPX.has("queue") ? a.media_content_id || "" : null;
-    if (key === this._upKey) return; this._upKey = key;
-    if (key == null) { w.classList.remove("has"); return; }
-    SPX.ask("queue").then((r) => {
-      if (this._upKey !== key) return;
-      const items = (r.queue || []).slice(0, 4);
-      w.querySelector(".ul").innerHTML = items.map((it) => `<div class="ur"><span class="th">${it.thumb ? `<img src="${esc(it.thumb)}" alt="" referrerpolicy="no-referrer" decoding="async">` : ""}</span>
-        <span class="tx"><b>${esc(it.title)}</b><span class="muted">${esc(it.artist || "")}</span></span></div>`).join("");
-      w.classList.toggle("has", items.length > 0);
-    }).catch((e) => { console.warn("panel: card up next", e); if (this._upKey === key) this._upKey = null; });
+  /* v4.16 the back's library. Loaded only while flipped: Up Next = panel_spotify.queue (per track), Recently Played and Playlists = browse_media
+     (SP.list, 5 min cache). Rows play on tap (SP.play); tracks get "Add to Up Next". Covers exist only while their row is on screen. */
+  _lib(a, active) {
+    const L = this._root.querySelector(".lib"); if (!L) return;
+    const st = this._st, ent = this._config.entity, sess = feat(st, MPF.PLAY_MEDIA), browse = feat(st, MPF.BROWSE_MEDIA);
+    this.flipEl().classList.toggle("nosess", !sess);
+    if (!this._flipped) { this._libOn = false; return; }
+    if (!this._io) this._io = new IntersectionObserver((es) => es.forEach((e) => {
+      const th = e.target;
+      if (e.isIntersecting) { if (!th.querySelector("img") && th.dataset.src) { const im = new Image(); im.decoding = "async"; im.referrerPolicy = "no-referrer"; im.alt = ""; im.onload = () => th.classList.add("ld"); im.onerror = () => im.remove(); im.src = th.dataset.src; th.appendChild(im); } }
+      else { th.querySelector("img")?.remove(); th.classList.remove("ld"); }
+    }), { root: L, rootMargin: "120px 0px" });
+    const sec = (k, items, opt) => { // repaint a section only when its list changed
+      const w = L.querySelector(`[data-k=${k}]`), ul = w.querySelector(".ul"), sig = JSON.stringify(items.map((x) => x.id));
+      w.classList.toggle("none", !items.length); if (ul._sig === sig) return; ul._sig = sig; ul._items = items;
+      ul.querySelectorAll(".th").forEach((t) => this._io.unobserve(t));
+      const kind = (t) => (/playlist/.test(t) ? "Playlist" : /album/.test(t) ? "Album" : /episode/.test(t) ? "Episode" : "");
+      const canQ = SPX.has("add_to_queue");
+      ul.innerHTML = items.map((it, i) => `<${opt.tap ? "button" : "div"} class="ur" data-i="${i}"><span class="th" data-src="${esc(it.thumb || "")}"><ha-icon icon="${opt.icon}"></ha-icon></span>
+        <span class="tx"><b>${esc(it.title)}</b>${it.artist || kind(it.type) ? `<span class="sb muted">${esc(it.artist || kind(it.type))}</span>` : ""}</span>
+        ${opt.q && canQ && /^spotify:(track|episode):/.test(it.id || "") ? `<span class="qa" role="button" aria-label="Add to Up Next"><ha-icon icon="mdi:playlist-plus"></ha-icon></span>` : ""}</${opt.tap ? "button" : "div"}>`).join("");
+      ul.querySelectorAll(".th").forEach((t) => this._io.observe(t));
+    };
+    if (!this._libOn) { // first paint after flipping: wire the taps once
+      this._libOn = true;
+      if (!L._wired) { L._wired = true; L.addEventListener("click", (e) => this._libTap(e)); }
+    }
+    // Up Next (needs a session)
+    const qk = active && sess && SPX.has("queue") ? a.media_content_id || "" : null;
+    if (qk !== this._upKey) {
+      this._upKey = qk;
+      if (qk == null) sec("up", [], {});
+      else SPX.ask("queue").then((r) => { if (this._upKey === qk) sec("up", (r.queue || []).slice(0, 10), { icon: "mdi:music-note" }); })
+        .catch((e) => { console.warn("panel: card up next", e); if (this._upKey === qk) this._upKey = null; });
+    }
+    // Recently Played and Playlists (browse needs a session; the 5 min cache covers the gaps)
+    const RP = "spotify://current_user_recently_played", PL = "spotify://current_user_playlists";
+    const load = (id, k, fn) => { if (!browse && !SP.cache.get(id)) return; if (this._libT?.[k] && Date.now() - this._libT[k] < 60000) return; (this._libT ||= {})[k] = Date.now();
+      SP.list(ent, id, id, (items, stale, err) => { if (!err && items && this._flipped) fn(items); }); };
+    load(RP, "rp", (items) => { const seen = new Set(); sec("rp", items.filter((x) => !seen.has(x.id) && seen.add(x.id)).slice(0, 15), { tap: true, q: true, icon: "mdi:music-note" }); });
+    if (!browse && !SP.cache.get(RP)) sec("rp", SP.mem().recent || [], { tap: true, q: true, icon: "mdi:playlist-music" }); // no session: what was started from this panel (kept on the tablet); a tap wakes the last device
+    load(PL, "pl", (items) => sec("pl", items, { tap: true, icon: "mdi:playlist-music" }));
+    const n = L.querySelector(".lnote"), msg = !browse && !SP.cache.get(PL) ? "Your playlists appear once Spotify is playing on a device." : "";
+    if (n.textContent !== msg && !this._noteT) n.textContent = msg;
+  }
+  _libNote(msg) { const n = this._root.querySelector(".lnote"); n.textContent = msg; clearTimeout(this._noteT); this._noteT = setTimeout(() => { this._noteT = null; n.textContent = ""; this._update(); }, 3500); }
+  async _libTap(e) {
+    const ent = this._config.entity, qa = e.target.closest(".qa"), row = e.target.closest(".ur"); if (!row) return;
+    const it = row.parentElement._items?.[+row.dataset.i]; if (!it) return;
+    if (qa) { // Add to Up Next
+      if (qa.classList.contains("done")) return; haptic();
+      try { await SPX.call("add_to_queue", { uri: it.id }); qa.classList.add("done"); qa.firstElementChild.setAttribute("icon", "mdi:check");
+        setTimeout(() => { qa.classList.remove("done"); qa.firstElementChild.setAttribute("icon", "mdi:playlist-plus"); }, 2500); this._upKey = undefined; this._update(); }
+      catch (err) { console.warn("panel: card add to queue", err); this._libNote("Spotify couldn’t add that right now."); }
+      return;
+    }
+    if (row.tagName !== "BUTTON" || this._libBusy) return;
+    this._libBusy = true; haptic(); row.classList.add("busy");
+    try { await SP.play(ent, it); this._root.querySelector(".lib").scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" }); }
+    catch (err) { console.warn("panel: card play", err); this._libNote("Open Spotify on a device, then try again."); }
+    finally { this._libBusy = false; row.classList.remove("busy"); }
   }
   _paintModes(active) {
     if (!this._full && !this._flipped) return;
@@ -2120,15 +2172,33 @@ class PanelMediaCard extends PanelBase {
       .glass.cmp.flipped .cap .on { display:none; }
       .glass.cmp.flipped .ctl { flex:none; display:grid; grid-template-columns: var(--btn-s) minmax(0, 1fr) var(--btn-s); align-items:center; margin-top: 10px; }
       .glass.cmp.flipped .vol { margin-top: 10px; }
-      .upn { display:none; }
-      .glass.cmp.flipped .upn.has { display:block; margin-top: 16px; min-height:0; overflow:hidden; }
-      .upn .uh { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; margin-bottom: 4px; }
-      .upn .ur { display:flex; align-items:center; gap: 12px; height: 50px; }
-      .upn .ur .th { width: 40px; height: 40px; border-radius: 6px; flex-shrink:0; overflow:hidden; background: var(--card-fill-2, rgba(255,255,255,.12)); }
-      .upn .ur .th img { width:100%; height:100%; object-fit:cover; display:block; }
-      .upn .ur .tx { flex:1; min-width:0; }
-      .upn .ur b, .upn .ur span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .upn .ur b { font-size: 15px; font-weight: 600; } .upn .ur span { font-size: 13px; font-weight: 500; }
+      /* v4.16 the back's library: everything under the volume row scrolls (Up Next, Recently Played, Playlists); the controls above stay put */
+      .lib { display:none; }
+      .glass.cmp.flipped .lib { display:block; flex:1; min-height:0; margin: 10px 0 -20px; padding: 8px 0 24px; overflow-y:auto; overscroll-behavior: contain;
+        touch-action: pan-y; scrollbar-width:none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 24px), transparent 100%); }
+      .lib::-webkit-scrollbar { display:none; }
+      .ls { margin-top: 16px; } .ls:first-child { margin-top: 0; } .ls.none { display:none; }
+      .uh { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; margin: 0 0 4px; }
+      .ur { display:flex; align-items:center; gap: 12px; height: 52px; width:100%; border-radius: 10px; text-align:left; }
+      button.ur:active { background: var(--card-fill-2, rgba(255,255,255,.12)); }
+      .ur.busy { opacity:.5; }
+      .ur .th { position:relative; width: 40px; height: 40px; border-radius: 6px; flex-shrink:0; overflow:hidden; background: var(--card-fill-2, rgba(255,255,255,.12));
+                display:flex; align-items:center; justify-content:center; }
+      .ur .th ha-icon { --mdc-icon-size: 20px; color: var(--muted); }
+      .ur .th img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; transition: opacity .3s var(--ease-out); }
+      .ur .th.ld img { opacity:1; }
+      .ur .tx { flex:1; min-width:0; }
+      .ur b, .ur .sb { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .ur b { font-size: 15px; font-weight: 600; } .ur .sb { font-size: 13px; font-weight: 500; }
+      .ur .qa { width: var(--btn-s); height: var(--btn-s); margin-right: -10px; border-radius: 22px; flex-shrink:0; display:flex; align-items:center; justify-content:center; color: var(--muted);
+                transition: transform var(--dur-snappy) var(--spring-snappy), color .25s var(--ease-out); }
+      .ur .qa:active { transform: scale(.9); background: var(--card-fill-2, rgba(255,255,255,.12)); }
+      .ur .qa ha-icon { --mdc-icon-size: 22px; }
+      .ur .qa.done { color: var(--ok, #30d158); }
+      .glass.nosess .ur .qa { display:none; }
+      .lnote { font-size: 14px; font-weight: 500; padding: 12px 0 8px; }
+      .lnote:empty { display:none; }
+      .glass.cmp.flipped .lst { display:none; } /* the library is right here */
       /* while turning: no backdrop blur (Chromium drops or flickers backdrop-filter under 3D transforms); the opaque fill + tint stand in for ~0.5 s */
       .glass.turning { backdrop-filter:none; -webkit-backdrop-filter:none; background: var(--glass-solid, #24243a); will-change: transform; }
       .glass.full .cap .on, .glass.full .lst, .glass.full .route { display:none; }
@@ -2211,7 +2281,10 @@ class PanelMediaCard extends PanelBase {
       <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="sld thin" role="slider" aria-label="Volume"><div class="tr"><div class="fl"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
         <button class="rb lst press" aria-label="Spotify library"><ha-icon icon="mdi:playlist-music"></ha-icon></button>
         <button class="rb route press" aria-label="Play on"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button></div>
-      <div class="upn"><div class="uh muted">Up Next</div><div class="ul"></div></div>
+      <div class="lib">
+        <div class="ls none" data-k="up"><div class="uh muted">Up Next</div><div class="ul"></div></div>
+        <div class="ls none" data-k="rp"><div class="uh muted">Recently Played</div><div class="ul"></div></div>
+        <div class="ls none" data-k="pl"><div class="uh muted">Playlists</div><div class="ul"></div></div><div class="lnote muted"></div></div>
     </div>`;
     const $ = (s) => this._root.querySelector(s);
     this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () =>
@@ -2231,7 +2304,7 @@ class PanelMediaCard extends PanelBase {
       // so the click landed on the sheet (a Recent row) and played it.
       let armed = false;
       g.addEventListener("pointerup", () => { armed = !!down; cancel(); });
-      g.addEventListener("click", (e) => { if (!armed || e.target.closest("button, .sld")) return; armed = false; haptic(); this._turn(); }); // v4.15: flip (v4.13-4.14 opened the Now Playing sheet)
+      g.addEventListener("click", (e) => { if (!armed || e.target.closest("button, .sld, .lib")) return; armed = false; haptic(); this._turn(); }); // v4.15: flip (v4.13-4.14 opened the Now Playing sheet)
     }
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
     const lib = (r) => Sheet.open({ type: "spotify", entity: this._config.entity }, r);
@@ -2361,7 +2434,7 @@ class PanelMediaCard extends PanelBase {
     $(".play ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
     $(".art").classList.toggle("paused", !playing);
     for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
-    this._paintModes(active); this._likeSync(a, active); this._upNext(a, active);
+    this._paintModes(active); this._likeSync(a, active); this._lib(a, active);
     $(".route").classList.toggle("cta", !active && !rest);
     const art = active ? a.entity_picture : rest ? L.art || null : null;
     if (art !== this._art) {
