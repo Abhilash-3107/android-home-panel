@@ -1,0 +1,73 @@
+# Music scene (v4.5): the Lamp follows the album art while input_boolean.panel_music_sync is on.
+# The colour work is done by the kiosk page (www/panel/panel.js, MusicSync); this package holds the switch, the snapshot/restore and the stop rules.
+
+input_boolean:
+  panel_music_sync:
+    name: Panel music light sync
+    icon: mdi:music
+
+script:
+  # Started by the "Music" scene button. Snapshots the Lamp so it can be restored, then turns it on (the panel applies the tint).
+  panel_scene_music:
+    alias: Music
+    icon: mdi:music
+    mode: single
+    fields:
+      brightness: { description: Starting brightness in percent, example: 60 }
+    sequence:
+      - condition: state
+        entity_id: input_boolean.panel_music_sync
+        state: "off"
+      - action: scene.create
+        data:
+          scene_id: panel_pre_music
+          snapshot_entities: [light.wiz_rgbw_tunable_e25658]
+      - action: light.turn_on
+        target: { entity_id: light.wiz_rgbw_tunable_e25658 }
+        data: { brightness_pct: "{{ brightness | default(60) | int }}" }
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.panel_music_sync }
+
+  # Ends the mode and puts the Lamp back as it was (tapping Music again, or the music stopping).
+  panel_music_stop:
+    alias: Music off
+    icon: mdi:music-off
+    mode: single
+    sequence:
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.panel_music_sync }
+      - action: scene.turn_on
+        target: { entity_id: scene.panel_pre_music }
+        continue_on_error: true
+
+automation:
+  - id: panel_music_sync_stop
+    alias: "Panel: music light sync ends 2 min after the music stops"
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ is_state('input_boolean.panel_music_sync', 'on')
+             and states('media_player.spotify') not in ['playing', 'unavailable', 'unknown'] }}
+        for: "00:02:00"
+    actions:
+      - action: script.panel_music_stop
+
+  # input_boolean restores its state across a restart; do not leave the mode "on" with no music
+  - id: panel_music_sync_after_restart
+    alias: "Panel: music light sync is off after a restart unless music is playing"
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+    actions:
+      - delay: "00:01:30"
+      - if:
+          - condition: state
+            entity_id: input_boolean.panel_music_sync
+            state: "on"
+          - condition: template
+            value_template: "{{ not is_state('media_player.spotify', 'playing') }}"
+        then:
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.panel_music_sync }
