@@ -1,0 +1,10 @@
+{
+  "domain": "panel_spotify",
+  "name": "Panel Spotify helpers",
+  "version": "1.0.0",
+  "documentation": "https://github.com/Abhilash-3107/tablet-panel",
+  "after_dependencies": ["spotify"],
+  "codeowners": [],
+  "iot_class": "cloud_polling",
+  "requirements": []
+}
