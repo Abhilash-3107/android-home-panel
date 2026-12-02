@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.8.2";
+const PANEL_VERSION = "4.8.3";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -589,7 +589,19 @@ const Media = {
   refreshSoon(entity) { [1000, 4000].forEach((ms) => setTimeout(() => Promise.resolve(Panel.hass?.callService("homeassistant", "update_entity", { entity_id: entity }, undefined, false)).catch(() => {}), ms)); },
   /* play/pause with an optimistic glyph held for 12 s (like the volume lock) unless the state agrees sooner */
   // v4.8.2: the Now Playing card uses this too (glyph, Paused headline, art scale and progress flip on the tap, not 1-2 s later when HA hears back)
-  toggle(entity, playing, onFail) { this.opt = { entity, playing: !playing, at: Date.now(), until: Date.now() + 12000 }; this.refreshSoon(entity); return this.call(entity, "media_play_pause").catch((e) => { this.opt = null; console.warn("panel: media", e); onFail?.(e); }); },
+  /* v4.8.3: explicit media_play / media_pause from what the UI shows, never media_play_pause: HA picks play vs pause from its own state,
+     which lags Spotify by up to the 10 s poll, so it sent "play" to a playing player -> Spotify 403 "Restriction violated".
+     A refusal is only a failure if Spotify is not already in the wanted state (HA reports a 403 as "Unknown error", so check the state). */
+  toggle(entity, playing, onFail) {
+    const want = !playing; this.opt = { entity, playing: want, at: Date.now(), until: Date.now() + 12000 }; this.refreshSoon(entity);
+    return this.call(entity, want ? "media_play" : "media_pause").catch(async (e) => {
+      console.warn("panel: media", want ? "play" : "pause", e);
+      try { await Panel.hass?.callService("homeassistant", "update_entity", { entity_id: entity }, undefined, false); } catch (_) {}
+      await new Promise((r) => setTimeout(r, 400)); // the fresh state reaches the frontend just after the service returns
+      if ((Panel.hass?.states[entity]?.state === "playing") === want) return; // already there: not an error
+      this.opt = null; onFail?.(e);
+    });
+  },
   isPlaying(st) { const o = this.opt; if (o && Date.now() < o.until) { if ((st?.state === "playing") === o.playing) this.opt = null; else return o.playing; } return st?.state === "playing"; },
   pending() { const o = this.opt; return o && Date.now() < o.until ? o : null; }, // an optimistic play/pause HA has not confirmed yet
 };
