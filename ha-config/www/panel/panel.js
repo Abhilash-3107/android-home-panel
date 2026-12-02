@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.10.1";
+const PANEL_VERSION = "4.10.2";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1547,7 +1547,7 @@ const VolHUD = {
     document.body.appendChild(this.el);
     this.root = this.el.attachShadow({ mode: "open" });
     this.root.innerHTML = `<style>
-      :host { position:fixed; top: 14px; right: 260px; z-index: 16; pointer-events:none; }
+      :host { position:fixed; top: 14px; left: 96px; z-index: 16; pointer-events:none; } /* v4.10.2: under the keys (top edge, left side as mounted) */
       .hud { position:relative; width: 220px; height: 44px; border-radius: 22px; overflow:hidden; transform-origin: 0 50%;
              background: rgba(44,44,48,.62); backdrop-filter: blur(30px) saturate(180%); -webkit-backdrop-filter: blur(30px) saturate(180%);
              box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), 0 12px 34px rgba(0,0,0,.3);
