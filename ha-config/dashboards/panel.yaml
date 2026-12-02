@@ -48,13 +48,12 @@ views:
             delay: 60
             view_layout: { grid-area: media }
 
-          # weather widget: now + hourly + next 4 days; tap opens the Weather sheet
+          # weather widget: now + AQI + Today and the next 2 days (v4.4); tap opens the Weather sheet (hourly, 10 days, conditions)
           - type: custom:panel-forecast-card
             weather: weather.home
             location: Mumbai
             aqi: sensor.panel_aqi
-            hours: 7
-            days: 4
+            days: 3
             delay: 120
             view_layout: { grid-area: forecast }
 

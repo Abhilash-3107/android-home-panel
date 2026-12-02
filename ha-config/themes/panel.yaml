@@ -38,6 +38,8 @@ Panel Light:
   wx-snow: "#32ade6"
   wx-alert: "#ff3b30"
   wx-range: "linear-gradient(90deg, #32ade6, #ffcc00 55%, #ff9500)"
+  # ring around the white "now" dot on Today's range bar (white on #ffcc00 is only ~1.4:1, so the ring carries the contrast)
+  wx-dot-ring: "rgba(29, 29, 31, 0.55)"
   panel-sheet-bg: "rgba(246, 246, 250, 0.84)"
   panel-sheet-fg: "#1d1d1f"
   panel-sheet-fg-2: "rgba(60, 60, 67, 0.62)"
@@ -114,6 +116,7 @@ Panel Dark:
   np-art: "0.3"
   wall-fill: "rgba(255, 255, 255, 0.12)"
   wall-shadow: "rgba(0, 0, 0, 0.1)"
+  wx-dot-ring: "rgba(0, 0, 0, 0.5)"
   panel-sheet-bg: "rgba(30, 30, 34, 0.76)"
   panel-sheet-fg: "#ffffff"
   panel-sheet-fg-2: "rgba(235, 235, 245, 0.6)"
