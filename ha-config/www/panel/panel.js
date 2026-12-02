@@ -28,7 +28,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.8.3";
+const PANEL_VERSION = "4.8.4";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1323,21 +1323,26 @@ const Sheet = {
 // The first threshold should match LOW_POWER in packages/battery.yaml (binary_sensor.panel_low_power).
 const BATT = { level: "sensor.panel_battery", low: "binary_sensor.panel_low_power", thresholds: [20, 10, 5], critical: 5, lowPowerIdle: 60 };
 const BOLT = '<svg viewBox="0 0 10 16" aria-hidden="true"><path d="M6.2 0 0 9.1h4.1L3.3 16l6.7-9.6H5.8z"/></svg>';
-const battGlyph = () => `<span class="bat" role="img"><span class="bb"><span class="bl"></span>${BOLT}</span><span class="bn"></span></span>`;
+// v4.8.4: the level is a number inside the body (iOS 16+). The number is drawn twice: light ink over the empty track and dark ink clipped
+// to the fill, so it reads across the fill edge (same two-ink idea as the lamp tiles). Charging adds a bolt after the number.
+const battGlyph = () => `<span class="bat" role="img"><span class="bb"><span class="bl"></span><span class="bt"><b></b>${BOLT}</span><span class="bt dk"><b></b>${BOLT}</span></span><span class="bn"></span></span>`;
 const BATT_CSS = `
   .bat { display:inline-flex; align-items:center; gap:.07em; --bf: currentColor; line-height:0; flex-shrink:0; }
-  .bat .bb { position:relative; width:2.15em; height:1.02em; }
-  .bat .bb::before { content:""; position:absolute; inset:0; border-radius:.33em; border:.085em solid currentColor; opacity:.42; }
-  .bat .bl { position:absolute; left:.16em; top:.16em; bottom:.16em; width: calc((100% - .32em) * var(--lv, 1)); min-width:.12em; border-radius:.19em;
-             background: var(--bf); transition: background-color .4s var(--ease-out); }
-  .bat .bn { width:.11em; height:.36em; border-radius: 0 .12em .12em 0; background: currentColor; opacity:.42; }
-  .bat svg { position:absolute; inset:0; margin:auto; height:.84em; fill:#fff; stroke: rgba(0,0,0,.55); stroke-width: 1.4px; paint-order: stroke; display:none; }
+  .bat .bb { position:relative; width:2.3em; height:1.12em; border-radius:.36em; overflow:hidden; background: color-mix(in srgb, currentColor 38%, transparent); }
+  .bat .bl { position:absolute; left:0; top:0; bottom:0; width: calc(100% * var(--lv, 1)); background: var(--bf); transition: width .6s var(--ease-out), background-color .4s var(--ease-out); }
+  .bat .bt { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:.04em; color: currentColor;
+             font-size:.8em; font-weight:700; letter-spacing:-.03em; line-height:1; font-feature-settings: "tnum" 1; }
+  .bat .bt.dk { color: rgba(0,0,0,.82); clip-path: inset(0 calc(100% - 100% * var(--lv, 1)) 0 0); transition: clip-path .6s var(--ease-out); }
+  .bat .bt b { font-weight:inherit; }
+  .bat .bn { width:.12em; height:.38em; margin-left:.06em; border-radius: 0 .12em .12em 0; background: currentColor; opacity:.38; }
+  .bat svg { height:.82em; fill: currentColor; display:none; }
   .bat.chg svg { display:block; }
-  .bat.chg { --bf: #30d158; } .bat.lp { --bf: #ffd60a; } .bat.red { --bf: #ff453a; }
+  .bat { --bf: currentColor; } .bat.chg { --bf: #30d158; } .bat.lp { --bf: #ffd60a; } .bat.red { --bf: #ff453a; }
 `;
 function paintBatt(el, b) { // el = .bat
   if (!el || !b?.ok) return;
   el.style.setProperty("--lv", String(clamp(b.level, 0, 100) / 100));
+  const t = String(Math.round(b.level)); el.querySelectorAll(".bt b").forEach((n) => { if (n.textContent !== t) n.textContent = t; });
   el.classList.toggle("chg", b.power);
   el.classList.toggle("lp", !b.power && b.low);                                  // Low Power: yellow (iOS)
   el.classList.toggle("red", !b.power && !b.low && b.level <= BATT.thresholds[0]);
@@ -1461,15 +1466,15 @@ const Island = {
       :host(.on) .isl > * { opacity:1; transition: opacity .3s var(--ease-out) .14s; }
       .lb { font-size: 19px; font-weight: 600; letter-spacing: -.2px; white-space:nowrap; }
       .rt { display:flex; align-items:center; gap: 10px; font-size: 19px; font-weight: 600; color: #30d158; }
-      .bat { font-size: 17px; color:#fff; }
+      .bat { font-size: 20px; color:#fff; }
       @media (prefers-reduced-motion: reduce) { .isl, :host(.on) .isl { transform:none; transition: opacity .3s ease; } }
-    </style><div class="isl" role="status" aria-live="polite"><span class="lb"></span><span class="rt"><span class="pc"></span>${battGlyph()}</span></div>`;
+    </style><div class="isl" role="status" aria-live="polite"><span class="lb"></span><span class="rt">${battGlyph()}</span></div>`;
   },
   charging(b) {
     this.ensure();
     const $ = (s) => this.root.querySelector(s);
     $(".lb").textContent = b.charging ? "Charging" : b.holding ? "Charging On Hold" : b.full ? "Charged" : "Connected";
-    $(".pc").textContent = `${b.level}%`; paintBatt($(".bat"), b);
+    paintBatt($(".bat"), b);
     clearTimeout(this.t);
     this.el.classList.remove("on"); this.el.getBoundingClientRect();
     requestAnimationFrame(() => this.el.classList.add("on"));
@@ -1519,7 +1524,7 @@ class PanelHeroCard extends PanelBase {
       .bst { display:flex; align-items:center; gap: 8px; font-size: 18px; font-weight: 600; opacity:0; transform: scale(.88); transform-origin: 100% 50%;
              transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
       .bst.on { opacity: .92; transform:none; }
-      .bst .bat { font-size: 16px; }
+      .bst .bat { font-size: 19px; }
       ${BATT_CSS}
       .opt ha-icon { --mdc-icon-size: 24px; }
       .time { font-size: 228px; font-weight: 250; letter-spacing: -11px; line-height: .9; margin: 10px 11px 0 0; justify-content:center; user-select:none; -webkit-user-select:none;
@@ -1536,7 +1541,7 @@ class PanelHeroCard extends PanelBase {
       .wd .muted { font-weight: 500; font-size: 17px; }
     </style>
     <div class="wrap">
-      <div class="top"><div class="date"></div><div class="rt"><div class="bst" aria-hidden="true"><span class="pc"></span>${battGlyph()}</div>
+      <div class="top"><div class="date"></div><div class="rt"><div class="bst" aria-hidden="true">${battGlyph()}</div>
         <button class="opt press" aria-label="Settings"><ha-icon icon="mdi:dots-horizontal"></ha-icon></button></div></div>
       <div class="time" role="timer"><span class="hh"></span><span class="colon">:</span><span class="mm"></span></div>
       <div class="wx${this._config.weather ? "" : " off"}"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
@@ -1553,7 +1558,6 @@ class PanelHeroCard extends PanelBase {
     const b = Battery.s, el = this._root.querySelector(".bst"), on = b.ok && !b.power;
     el.classList.toggle("on", on); el.setAttribute("aria-hidden", String(!on));
     if (!b.ok) return;
-    const t = `${b.level}%`; if (el.querySelector(".pc").textContent !== t) el.querySelector(".pc").textContent = t;
     paintBatt(el.querySelector(".bat"), b);
   }
   _clock(force) {
@@ -2030,18 +2034,12 @@ const Ambient = {
         :host(.red) .b, :host(.red) .vign { display:none; }
         :host(.red) .face, :host(.red) .np { color: #ff3324; opacity: .58; }
         :host(.red) .np img { display:none; }
-        :host(.red) .ab .bat { --bf: currentColor; }
-        :host(.red) .ab .bat svg { fill: currentColor; stroke: #000; }
         .date { display:flex; align-items:center; gap: 22px; }
-        .ab { display:none; align-items:center; gap: 9px; font-size: 24px; font-weight: 600; opacity:.85; }
-        .ab.on { display:flex; }
-        .ab .bat { font-size: 21px; }
-        ${BATT_CSS}
         @media (prefers-reduced-motion: reduce) { .b, .face, .np { animation:none; } }
         @media (max-width: 900px) { .time { font-size: 200px; letter-spacing: -10px; } }
       </style>
       <div class="flow"><div class="b b1"></div><div class="b b2"></div><div class="b b3"></div><div class="b b4"></div><div class="vign"></div></div>
-      <div class="face"><div class="date"><span class="dt"></span><span class="ab"><span class="pc"></span>${battGlyph()}</span></div><div class="time"></div><div class="wx"><ha-icon></ha-icon><span></span></div></div>
+      <div class="face"><div class="date"><span class="dt"></span></div><div class="time"></div><div class="wx"><ha-icon></ha-icon><span></span></div></div>
       <div class="np"><img alt=""><div class="tx"><div class="t"></div><div class="a"></div></div><button class="npb" aria-label="Play or pause"><ha-icon icon="mdi:pause"></ha-icon></button></div>`;
       this.el.addEventListener("pointerdown", (e) => { if (e.composedPath().some((n) => n.classList?.contains("npb"))) return; /* the play/pause badge does not wake the face */ e.preventDefault(); e.stopPropagation(); this.hide(); }, true);
       this.root.querySelector(".npb").addEventListener("click", () => { const mp = this.hass?.states[this.cfg.media]; if (!mp) return; haptic(); Media.toggle(this.cfg.media, Media.isPlaying(mp)); this.paint(); });
@@ -2081,8 +2079,6 @@ const Ambient = {
     this.el.classList.toggle("red", red);
     this.el.classList.toggle("dim", red || !!b.low);
     this.el.classList.toggle("still", !!b.low);
-    const ab = $(".ab"); ab.classList.toggle("on", b.ok && !b.power);
-    if (b.ok) { $(".ab .pc").textContent = `${b.level}%`; paintBatt($(".ab .bat"), b); }
     $(".time").textContent = `${this.cfg.hour24 ? String(H).padStart(2, "0") : H % 12 || 12}:${String(now.getMinutes()).padStart(2, "0")}`;
     $(".date .dt").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
     const ws = this.hass?.states[this.cfg.weather];

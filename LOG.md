@@ -653,3 +653,10 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **Fix (`Media.toggle`, used by the card and the idle face):** send `media_play` / `media_pause` according to what the UI showed when tapped. On a rejection, `update_entity`, wait 400 ms, and flash/revert only if Spotify is not already in the wanted state. `media_play_pause` is no longer used anywhere.
 - **Verified:** deployed, syntax OK. Not yet exercised against a live 403 (the owner was using Spotify).
 - **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
+
+## Phase 13 — iOS battery glyph, none on the idle face (v4.8.4) — 2026-12-02
+- **Owner asked** for the battery as in iOS 16+ (the number inside the box), and no battery on the screensaver.
+- **Glyph** (`battGlyph`/`BATT_CSS`/`paintBatt`): a rounded body (38 % currentColor track) whose fill is the level. The number is drawn twice, light over the track and dark (rgba(0,0,0,.82)) clipped to the fill, so it reads across the fill edge. Charging adds a bolt after the number and a green fill; Low Power yellow; ≤ 20 % red. The separate "NN%" text is gone from the date row and the charging island. Sizes: date row 19 px, island 20 px.
+- **Idle face:** the battery (number + glyph) is removed, including the night-red rules.
+- **Verified:** deployed. With `dumpsys battery unplug` the date row shows "80" inside the glyph (screenshot checked), then `dumpsys battery reset`.
+- **Undo:** `git revert <this commit>`, `tools/deploy-config restart`.
