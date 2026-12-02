@@ -627,3 +627,16 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **Measured:** with or without One UI's double press, the screen goes off ~0.47–0.50 s after a single press, so the blink can't be removed without remapping the key (not done: it changes system files and risks losing the only physical sleep/power-menu key).
 - **Verified on the tablet** with real kernel key events injected through `sendevent` on event0. All four cases pass: single → face shown (screenshot), double → Dozing, long press → "Tablet options" power menu, press from off → Awake on Fully with nothing logged. Not yet tried with a finger on the physical key.
 - **Undo:** `touch /data/adb/ha/power-key.disable` then press the key once (the loop exits on the next event; or kill the pid in `/data/adb/ha/power-key.pid`), `rm /data/adb/service.d/power-key.sh /data/adb/ha/power-key.*`, `settings put global function_key_config_doublepress 1`, `git revert <this commit>`, `tools/deploy-config restart`.
+
+## Phase 11.1 — power key without the blink: key remap (v4.8.1) — 2026-12-02
+- **Owner asked** for the screensaver straight away, without the black blink, and approved a key-map Magisk module plus a reboot.
+- **Module** `panel-powerkey` (source `device/magisk-panel-powerkey/`, installed at `/data/adb/modules/panel-powerkey/`): overlays `/system/usr/keylayout/Generic_internal.kl` (the layout qpnp_pon uses, per `dumpsys input`) with one line changed: `key 116 POWER` → `key 116 F12 WAKE`. Android no longer sleeps on the key, and the WAKE flag still wakes the screen from off. File context set to `system_file` like the stock file. Magisk 31.1.
+- **Watcher** (`device/power-key.sh`): at start it picks **remap** mode when the live key map has `key 116 F12`, otherwise **stock** (the Phase 11 behaviour). In remap mode:
+  - single press, screen on: POST the webhook on release → idle face. Measured: the backlight never reached 0 (no blink); screenshot taken.
+  - double press: `KEYCODE_SLEEP` (the face shows briefly in between).
+  - press with the screen off: wakes (WAKE flag) and nothing else. It stays awake (checked for 20 s).
+  - hold > 0.5 s: `input keyevent --longpress KEYCODE_POWER` → One UI "Tablet options" (logcat `powerLongPress … onShowDialog`).
+- **Bug found and fixed:** the background `curl` exited during `read -t`, and its SIGCHLD made the read return early, so a double press counted as two singles. `curl` is now double-forked `( … & )`.
+- **Verified** after the reboot, with injected kernel events over wireless adb: single (no blink), double → Dozing, off → wake, hold → power menu (3/3 runs, and again in a full single → double → off → hold run). One earlier hold run ended Dozing, right after the watcher restart; it did not reproduce in 4 later runs. Not yet tried with a finger on the physical key in remap mode.
+- **If the watcher is not running:** the key only wakes the screen. Forced restart (Power + Vol Down ~7 s) is handled by the PMIC and is unaffected; adb still works.
+- **Undo:** `su -c 'touch /data/adb/modules/panel-powerkey/remove'` and reboot. The watcher then starts in stock mode (Phase 11). For a full removal, also follow the Phase 11 undo.
