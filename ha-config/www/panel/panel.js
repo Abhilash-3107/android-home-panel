@@ -3,6 +3,7 @@
  *
  *  custom:panel-hero-card      date + clock (rolling digits) on the wallpaper; ⋯ / long-press clock = Settings sheet
  *  custom:panel-forecast-card  weather widget: now (location, temp, glyph, AQI slot) + Today and the next 2 days with a "now" dot; tap = Weather sheet (hourly, 10 days)
+ *  v4.5: lights — whole-tile drag-to-dim, scene highlight hardened, light detail (White | Colour, kelvin slider, wheel), Music scene (album-art tint).
  *  v4.4: sheets size to their content (no `h:`), date + clock centred (Lock Screen), AQI slot reserved, now-dot on Today's range bar.
  *
  * v4 (Phase 5, HIG polish — docs/HIG-AUDIT.md): light appearance = light glass + dark ink via --card-* tokens,
@@ -23,7 +24,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.4.0";
+const PANEL_VERSION = "4.5.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -150,14 +151,51 @@ function kelvinRgb(k) {
   return `rgb(${c(r)},${c(g)},${c(b)})`;
 }
 const COLOR_MODES = ["rgb", "rgbw", "rgbww", "hs", "xy"];
-const lightColor = (st) => {
+const lightRgb = (st) => {
   const a = st?.attributes || {};
-  if (a.rgb_color && COLOR_MODES.includes(a.color_mode)) return `rgb(${a.rgb_color.join(",")})`;
-  if (a.color_temp_kelvin) return kelvinRgb(a.color_temp_kelvin);
-  return "#ffcc4d";
+  if (a.rgb_color && COLOR_MODES.includes(a.color_mode)) return a.rgb_color;
+  if (a.color_temp_kelvin) return kelvinRgb(a.color_temp_kelvin).match(/\d+/g).map(Number);
+  return [255, 204, 77];
 };
+const lightColor = (st) => `rgb(${lightRgb(st).join(",")})`;
+const relLum = ([r, g, b]) => { const c = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)); return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b); };
+/* tile fill: the lamp colour mixed towards white until its luminance is >= .35, so the dark ink (#1d1d1f) keeps >= 6.4:1 on it */
+const pastel = (rgb) => { let c = rgb, t = 0; while (relLum(c) < 0.35 && t < 1) { t += 0.05; c = rgb.map((v) => Math.round(v + (255 - v) * t)); } return `rgb(${c.join(",")})`; };
 const briPct = (st) => (st?.state === "on" ? Math.max(1, Math.round(((st.attributes.brightness ?? 255) / 255) * 100)) : 0);
 const lightStatus = (st) => (!st || st.state === "unavailable" ? "No Response" : st.state === "on" ? `${briPct(st)}%` : "Off");
+const rgbToHs = ([r, g, b]) => { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b); let h = 0;
+  if (d) h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [h * 60, mx ? (d / mx) * 100 : 0]; };
+const hsvCss = (h, s) => { const f = (n) => { const k = (n + h / 60) % 6; return Math.round(255 * (1 - (s / 100) * Math.max(0, Math.min(k, 4 - k, 1)))); }; return `rgb(${f(5)},${f(3)},${f(1)})`; };
+const hueDist = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+/* brightness from a drag: the bottom of the range turns the light off (Control Center); WiZ bulbs cannot go below 10 % */
+const BRI_OFF = 5, BRI_MIN = 10;
+const setBri = (entity, v) => Panel.hass?.callService("light", v < BRI_OFF ? "turn_off" : "turn_on", v < BRI_OFF ? { entity_id: entity } : { entity_id: entity, brightness_pct: Math.max(BRI_MIN, v) });
+
+/* ---------- scene highlight (v4.5): a scene is active when the lights match its targets (stateless: survives reloads and manual changes) ----------
+   match: { light.x: [state, bri %, kelvin] } or { light.x: { state, bri, k, hs: [hue, sat] } }.  Tolerances are global; the most recently triggered
+   matching script wins; match_entity (Music) is matched by the entity being "on". "All Off" has no match and never highlights. */
+const SCENE_TOL = { bri: 4, k: 200, hue: 12, sat: 12 };
+function sceneMatch(s, hass) {
+  if (s.match_entity) return hass.states[s.match_entity]?.state === "on";
+  if (!s.match) return false;
+  return Object.entries(s.match).every(([e, m]) => {
+    const o = Array.isArray(m) ? { state: m[0], bri: m[1], k: m[2] } : m, { bri, k, hs } = o;
+    const state = o.state === true ? "on" : o.state === false ? "off" : o.state; // YAML 1.1 turns an unquoted on / off into true / false
+    const st = hass.states[e]; if (!st || st.state === "unavailable" || st.state !== state) return false;
+    if (state !== "on") return true;
+    const a = st.attributes;
+    if (bri != null && Math.abs(briPct(st) - bri) > SCENE_TOL.bri) return false;
+    if (k != null && !(a.color_mode === "color_temp" && Math.abs(a.color_temp_kelvin - k) <= SCENE_TOL.k)) return false;
+    if (hs && !(COLOR_MODES.includes(a.color_mode) && a.hs_color && hueDist(a.hs_color[0], hs[0]) <= SCENE_TOL.hue && Math.abs(a.hs_color[1] - hs[1]) <= SCENE_TOL.sat)) return false;
+    return true;
+  });
+}
+function activeScene(scenes, hass) { // index of the matching scene that was triggered last, or -1
+  let best = -1, at = -1;
+  scenes.forEach((s, i) => { if (!sceneMatch(s, hass)) return; const t = Date.parse(hass.states[s.entity]?.attributes.last_triggered || "") || 0; if (best < 0 || t > at) { best = i; at = t; } });
+  return best;
+}
+const segHtml = (cls, labels) => `<div class="seg wide ${cls}" style="--n:${labels.length}"><div class="th"></div>${labels.map((l, i) => `<button data-i="${i}">${esc(l)}</button>`).join("")}</div>`;
 
 /* press + long-press on any element; long-press passes the element rect */
 function bindPress(el, { onTap, onLong, longMs = 450 }) {
@@ -176,10 +214,10 @@ function bindPress(el, { onTap, onLong, longMs = 450 }) {
 }
 
 /* gesture-driven slider: relative drag, tap-to-position, rubber-band past the ends */
-function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300 }) {
+function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300, inset = 0 }) { // inset: px at both ends not used by the value (thumb radius)
   let start = null, v0 = 0, moved = false, last = 0, p = 0;
   const pos = (e) => (axis === "x" ? e.clientX : e.clientY);
-  const abs = (e) => { const r = el.getBoundingClientRect(); return axis === "x" ? ((e.clientX - r.left) / r.width) * 100 : ((r.bottom - e.clientY) / r.height) * 100; };
+  const abs = (e) => { const r = el.getBoundingClientRect(); return axis === "x" ? ((e.clientX - r.left - inset) / (r.width - 2 * inset)) * 100 : ((r.bottom - inset - e.clientY) / (r.height - 2 * inset)) * 100; };
   const rubber = (over) => {
     if (axis !== "y") return;
     el.style.transformOrigin = over > 0 ? "50% 100%" : "50% 0%";
@@ -188,7 +226,7 @@ function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300 }) 
   el.addEventListener("pointerdown", (e) => { el.setPointerCapture(e.pointerId); start = pos(e); v0 = get(); moved = false; el.classList.add("drag"); });
   el.addEventListener("pointermove", (e) => {
     if (start == null) return;
-    const r = el.getBoundingClientRect(), size = axis === "x" ? r.width : r.height;
+    const r = el.getBoundingClientRect(), size = (axis === "x" ? r.width : r.height) - 2 * inset;
     let d = ((pos(e) - start) / size) * 100; if (axis === "y") d = -d;
     if (Math.abs(pos(e) - start) > 5) moved = true;
     if (!moved) return;
@@ -204,6 +242,44 @@ function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300 }) 
     onCommit(p, true);
   };
   el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+}
+
+/* whole-tile gesture (v4.5): tap = onTap, hold 450 ms = onLong, drag along the tile's long side = value 0..100 (Control Center style).
+   Slop 10 px decides tap vs drag vs hold; the drag baseline is taken when the slop is crossed (no jump); a mostly perpendicular move cancels
+   (lets the sheet scroll); once dragging or held, the other gestures can't fire. Axis: vertical for tall tiles (fill rises from the bottom). */
+function bindTile(el, { onTap, onLong, get, onInput, onCommit, onCancel, disabled, throttle = 350, longMs = 450, slop = 10 }) {
+  let st = "idle", id = null, x0 = 0, y0 = 0, p0 = 0, v0 = 0, v = 0, size = 1, tall = false, timer = null, last = 0;
+  const reset = () => { clearTimeout(timer); st = "idle"; id = null; el.classList.remove("down", "drag"); };
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button > 0 || !e.isPrimary || st !== "idle" || disabled?.()) return;
+    st = "pending"; id = e.pointerId; x0 = e.clientX; y0 = e.clientY; tall = el.clientHeight > el.clientWidth * 1.15; el.classList.add("down");
+    timer = setTimeout(() => { if (st !== "pending") return; st = "held"; el.classList.remove("down"); haptic(); onLong?.(el.getBoundingClientRect()); }, longMs);
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== id) return;
+    const dx = e.clientX - x0, dy = e.clientY - y0;
+    if (st === "pending") {
+      if (Math.hypot(dx, dy) < slop) return;
+      if (tall ? Math.abs(dy) <= Math.abs(dx) : Math.abs(dx) <= Math.abs(dy)) { reset(); return; }
+      clearTimeout(timer); st = "drag"; try { el.setPointerCapture(id); } catch (_) {}
+      v0 = v = get(); p0 = tall ? e.clientY : e.clientX; size = tall ? el.clientHeight : el.clientWidth;
+      el.classList.remove("down"); el.classList.add("drag"); haptic();
+    }
+    if (st !== "drag") return;
+    const nv = Math.round(clamp(v0 + ((tall ? p0 - e.clientY : e.clientX - p0) / size) * 100, 0, 100));
+    if ((nv < BRI_OFF) !== (v < BRI_OFF)) haptic();
+    v = nv; onInput(v);
+    if (Date.now() - last > throttle) { last = Date.now(); onCommit(v, false); }
+  });
+  el.addEventListener("pointerup", (e) => { if (e.pointerId !== id) return; const was = st; reset(); if (was === "pending") onTap?.(el.getBoundingClientRect()); else if (was === "drag") onCommit(v, true); });
+  el.addEventListener("pointercancel", (e) => { if (e.pointerId !== id) return; const was = st; reset(); if (was === "drag") onCancel?.(); });
+  el.addEventListener("pointerleave", (e) => { if (e.pointerId === id && st === "pending" && e.pointerType === "mouse") reset(); });
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onTap?.(el.getBoundingClientRect()); }
+    const d = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5 }[e.key];
+    if (d && get) { e.preventDefault(); const nv = clamp(get() + d, 0, 100); onInput(nv); onCommit(nv, true); }
+  });
 }
 
 /* ---------- shared CSS ---------- */
@@ -241,13 +317,23 @@ const HOST = `
   ${BASE}
 `;
 
-/* lamp tile (Home-app accessory tile), shared by the main page and the Lights sheet */
+/* lamp tile (Home-app accessory tile), shared by the main page and the Lights sheet.
+   v4.5: the whole tile is the brightness slider (Control Center idiom): the .fill layer rises with the finger, tap = toggle, hold = controls,
+   dragging to the bottom turns the light off. Ink stays dark on both the near-white track and the pastel fill. */
 const TILE_CSS = `
   .lamp { position:relative; display:flex; align-items:center; gap: 14px; box-sizing:border-box; padding: 0 16px; min-height: 88px; width:100%;
-          border-radius: 24px; user-select:none; -webkit-user-select:none; touch-action: manipulation; }
-  .lamp.flat { background: var(--sh-fill, rgba(255,255,255,.1)); }
-  .lamp.on { background: rgba(255,255,255,.96); color: #1d1d1f; --muted: rgba(29,29,31,.62); }
+          border-radius: 24px; overflow:hidden; user-select:none; -webkit-user-select:none; touch-action: none; cursor:pointer; }
+  .lamp.flat { background: var(--sh-fill, rgba(255,255,255,.1)); touch-action: pan-y; }
+  .lamp.on { background: rgba(255,255,255,.96); color: #1d1d1f; --muted: rgba(29,29,31,.8); } /* .8 keeps the status line >= 4.5:1 on the pastel fill too */
   .lamp.na { opacity: .5; }
+  .lamp > :not(.fill) { position:relative; z-index:1; }
+  .lamp .fill { position:absolute; inset:0; z-index:0; border-radius:inherit; pointer-events:none; background: var(--fc, #ffe08a); opacity:0;
+                transform-origin: 0 50%; transform: scaleX(0);
+                transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out), background-color .4s var(--ease-out); }
+  .lamp.on .fill { opacity:1; }
+  .lamp.press.drag { transform: scale(1.02); box-shadow: 0 14px 34px rgba(0,0,0,.28); transition-duration: var(--dur-snappy), .35s, .35s, .35s; transition-timing-function: var(--spring-snappy), var(--ease-out), var(--ease-out), var(--ease-out); }
+  .lamp.drag .fill { transition: opacity .3s var(--ease-out), background-color .4s var(--ease-out); }
+  @media (prefers-reduced-motion: reduce) { .lamp.press.drag { transform: none; } }
   .lamp .ic { width: 52px; height: 52px; flex-shrink:0; border-radius: 26px; display:flex; align-items:center; justify-content:center;
               background: var(--card-fill-2, rgba(255,255,255,.16)); transition: background-color .4s var(--ease-out), color .4s var(--ease-out); }
   .lamp.flat:not(.on) .ic { background: var(--sh-fill-2, rgba(255,255,255,.14)); }
@@ -256,32 +342,40 @@ const TILE_CSS = `
   .lamp .tx { min-width:0; flex:1; }
   .lamp .nm { font-size: 17px; font-weight: 600; letter-spacing: -.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .lamp .st { font-size: 15px; font-weight: 500; color: var(--muted, rgba(255,255,255,.66)); margin-top: 2px; }
-  .lamp.flat .st { color: var(--sh-fg-2); } .lamp.flat.on .st { color: rgba(29,29,31,.62); }
+  .lamp.flat .st { color: var(--sh-fg-2); } .lamp.flat.on .st { color: rgba(29,29,31,.8); }
   .lamp .more { width: 44px; height: 44px; margin-right: -8px; border-radius: 22px; display:flex; align-items:center; justify-content:center; opacity:.55; }
   .lamp .more ha-icon { --mdc-icon-size: 22px; }
-  .lamp.withbar { flex-direction:column; align-items:stretch; justify-content:center; gap: 8px; padding: 12px 16px 10px; }
-  .lamp .row { display:flex; align-items:center; gap: 14px; min-width:0; }
-  .lamp .bri { height: 30px; display:flex; align-items:center; touch-action:none; cursor:pointer; }
-  .lamp .bt { width:100%; height: 10px; border-radius: 5px; background: var(--card-fill, rgba(255,255,255,.2)); overflow:hidden; transition: transform var(--dur-snappy) var(--spring-snappy); }
-  .lamp.on .bt { background: rgba(0,0,0,.1); }
-  .lamp .bri.drag .bt { transform: scaleY(1.6); }
-  .lamp .bf { height:100%; width:100%; transform-origin: 0 50%; transform: scaleX(0); background: var(--card-strong, rgba(255,255,255,.75)); transition: transform var(--dur-smooth) var(--spring-smooth); }
-  .lamp.on .bf { background: var(--lc, #ffcc4d); filter: saturate(1.25) brightness(.92); }
-  .lamp .bri.drag .bf { transition: none; }
-  .lamp.withbar:has(.bri:active) { transform: none !important; }
 `;
-function lampTile({ entity, name, icon }, { flat = false, more = false, bar = false, onOpen } = {}) {
+function lampTile({ entity, name, icon, icon_rotate }, { flat = false, more = false, onOpen } = {}) {
   const el = document.createElement("div");
-  el.className = `lamp press${flat ? " flat" : " glass"}${bar ? " withbar" : ""}`;
+  el.className = `lamp press${flat ? " flat" : " glass"}`;
   el.setAttribute("role", "button"); el.tabIndex = 0;
-  const head = `<div class="ic"><ha-icon icon="${esc(icon || "mdi:lightbulb")}"></ha-icon></div>
+  el.innerHTML = `<div class="fill"></div><div class="ic"><ha-icon icon="${esc(icon || "mdi:lightbulb")}"${icon_rotate ? ` style="rotate:${+icon_rotate}deg"` : ""}></ha-icon></div>
     <div class="tx"><div class="nm">${esc(name || entity)}</div><div class="st"></div></div>
     ${more ? '<button class="more" aria-label="Controls"><ha-icon icon="mdi:chevron-right"></ha-icon></button>' : ""}`;
-  el.innerHTML = bar ? `<div class="row">${head}</div><div class="bri" role="slider" aria-label="Brightness"><div class="bt"><div class="bf"></div></div></div>` : head;
-  let pendingUntil = 0;
-  bindPress(el, {
-    onTap: () => { haptic(); el.classList.toggle("on"); pendingUntil = Date.now() + 2500; Panel.hass?.callService("light", "toggle", { entity_id: entity }); },
+  const fill = el.querySelector(".fill"), stEl = el.querySelector(".st");
+  let pendingUntil = 0, block = 0, dragging = false, shown = 0;
+  const unavailable = () => { const s = Panel.hass?.states[entity]; return !s || s.state === "unavailable"; };
+  // fill follows the tile's long side: rises from the bottom on tall tiles, from the left on wide ones
+  const paint = (v) => {
+    shown = v; const tall = el.clientHeight > el.clientWidth * 1.15;
+    fill.style.transformOrigin = tall ? "50% 100%" : "0 50%"; fill.style.transform = tall ? `scaleY(${v / 100})` : `scaleX(${v / 100})`;
+  };
+  const stopMusic = () => { if (MusicSync.cfg?.lamp === entity) MusicSync.stop(); };
+  bindTile(el, {
+    disabled: unavailable,
+    onTap: () => { haptic(); stopMusic(); el.classList.toggle("on"); pendingUntil = Date.now() + 2500; Panel.hass?.callService("light", "toggle", { entity_id: entity }); },
     onLong: (rect) => onOpen?.(rect),
+    get: () => shown,
+    onInput: (v) => {
+      dragging = true; const on = v >= BRI_OFF; el.classList.toggle("on", on); paint(v); stEl.textContent = on ? `${v}%` : "Off";
+      if (on && el.style.getPropertyValue("--lc") === "transparent") { const st = Panel.hass?.states[entity]; el.style.setProperty("--lc", lightColor(st)); el.style.setProperty("--fc", pastel(lightRgb(st))); }
+    },
+    onCommit: (v, final) => {
+      if (final) { dragging = false; block = Date.now() + 2500; pendingUntil = Date.now() + 2500; haptic(); if (v < BRI_OFF) stopMusic(); setBri(entity, v); }
+      else if (v >= BRI_OFF) setBri(entity, v);
+    },
+    onCancel: () => { dragging = false; el.update(Panel.hass); },
   });
   const mb = el.querySelector(".more");
   if (mb) {
@@ -289,30 +383,20 @@ function lampTile({ entity, name, icon }, { flat = false, more = false, bar = fa
     mb.addEventListener("pointerup", (e) => e.stopPropagation());
     mb.addEventListener("click", (e) => { e.stopPropagation(); haptic(); onOpen?.(el.getBoundingClientRect()); });
   }
-  // brightness bar: drag (or tap a point) to set brightness; 0 turns the light off
-  let bv = 0, bdrag = false, block = 0;
-  const bri = el.querySelector(".bri"), bf = el.querySelector(".bf");
-  const showBri = (v) => { bv = v; bf.style.transform = `scaleX(${v / 100})`; };
-  if (bri) {
-    bindSlider(bri, { axis: "x", get: () => bv, throttle: 350,
-      onInput: (v) => { bdrag = true; showBri(v); },
-      onCommit: (v, final) => {
-        if (final) { bdrag = false; block = Date.now() + 2500; haptic(); el.classList.toggle("on", v > 0); pendingUntil = Date.now() + 2500; }
-        if (v <= 0) Panel.hass?.callService("light", "turn_off", { entity_id: entity });
-        else Panel.hass?.callService("light", "turn_on", { entity_id: entity, brightness_pct: Math.max(1, v) });
-      } });
-    for (const ev of ["pointerdown", "pointermove", "pointerup", "pointercancel", "click"]) bri.addEventListener(ev, (e) => e.stopPropagation());
-  }
+  el.relayout = () => paint(shown);
   el.update = (hass) => {
     const st = hass.states[entity];
     const on = st?.state === "on";
+    if (dragging) return;
     if (Date.now() > pendingUntil || on === el.classList.contains("on")) { pendingUntil = 0; el.classList.toggle("on", on); }
     el.classList.toggle("na", !st || st.state === "unavailable");
     el.setAttribute("aria-pressed", String(el.classList.contains("on")));
     el.style.setProperty("--lc", on ? lightColor(st) : "transparent");
-    const s = el.querySelector(".st"), t = lightStatus(st);
-    if (s.textContent !== t) s.textContent = t;
-    if (bri && !bdrag && Date.now() > block) showBri(on ? Math.round(((st.attributes.brightness ?? 255) / 255) * 100) : 0);
+    if (on) el.style.setProperty("--fc", pastel(lightRgb(st)));
+    const t = lightStatus(st) + (on && MusicSync.active(hass, entity) ? " · Music" : "");
+    if (stEl.textContent !== t) stEl.textContent = t;
+    el.setAttribute("aria-label", `${name || entity}, ${t}`);
+    if (Date.now() > block) paint(on ? Math.round(((st.attributes.brightness ?? 255) / 255) * 100) : 0);
   };
   return el;
 }
@@ -330,6 +414,84 @@ const Veil = { // burn-in pixel shift + night window (backlight itself is dimmed
   shift() { // discrete ±3 px shift every 3 min; no continuous animation under the glass
     const r = () => `${Math.round(Math.random() * 6 - 3)}px`;
     document.documentElement.style.setProperty("--pxs-x", r()); document.documentElement.style.setProperty("--pxs-y", r());
+  },
+};
+
+/* ---------- Music scene (v4.5): tint the Lamp to the album art ----------
+   The mode is input_boolean.panel_music_sync (packages/music.yaml: the Music script snapshots the Lamp, an automation stops the mode when the music
+   stops and restores it). Only the kiosk's non-admin session drives the lamp (a second browser would fight it). Extraction runs in the page on a 48x48 canvas
+   of the same-origin art; the lamp gets only hs_color (brightness stays the user's), stepped over 1.5 s because WiZ bulbs ignore `transition`. */
+function artColor(px) { // RGBA pixels -> { h (deg), s (0..1) } of the dominant vivid hue, or null (monochrome / no usable colour)
+  const bins = Array.from({ length: 12 }, () => ({ w: 0, x: 0, y: 0, s: 0, n: 0 }));
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 200) continue;
+    const r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255, mx = Math.max(r, g, b), d = mx - Math.min(r, g, b), v = mx, sat = mx ? d / mx : 0;
+    if (v < 0.15 || (v > 0.93 && sat < 0.12) || sat < 0.1) continue;
+    const h = (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60, w = sat + 0.15, B = bins[Math.floor(h / 30) % 12], a = (h * Math.PI) / 180;
+    B.w += w; B.x += Math.cos(a) * w; B.y += Math.sin(a) * w; B.s += sat * w; B.n++;
+  }
+  const best = bins.reduce((m, B) => (B.w > m.w ? B : m), bins[0]);
+  if (best.n < 24) return null;
+  return { h: ((Math.atan2(best.y, best.x) * 180) / Math.PI + 360) % 360, s: best.s / best.w };
+}
+const MusicSync = {
+  cfg: null, gen: 0, wasOn: false, graceUntil: 0, lastSent: null, lastCmd: 0, trackKey: null, hold: null, _t: null,
+  runs(hass) { return !!this.cfg && hass.user?.is_admin === false; },
+  active(hass, lamp) { return !!this.cfg && (!lamp || lamp === this.cfg.lamp) && hass.states[this.cfg.boolean]?.state === "on"; },
+  /* the user took the lamp over (tile, detail view, another scene): end the mode without restoring */
+  stop() {
+    this.gen++; clearTimeout(this._t);
+    const c = this.cfg, h = Panel.hass;
+    if (c && h?.states[c.boolean]?.state === "on") h.callService("input_boolean", "turn_off", { entity_id: c.boolean });
+  },
+  tick(hass, cfg) {
+    this.cfg = cfg || null; if (!cfg) return;
+    const on = hass.states[cfg.boolean]?.state === "on", now = Date.now();
+    if (!on) { if (this.wasOn) { this.wasOn = false; this.gen++; clearTimeout(this._t); this.lastSent = this.hold = this.trackKey = null; } return; }
+    if (!this.wasOn) { this.wasOn = true; this.graceUntil = now + 8000; this.lastSent = this.hold = this.trackKey = null; this.lastCmd = now; }
+    if (!this.runs(hass)) return;
+    const lamp = hass.states[cfg.lamp];
+    // external takeover (WiZ app, voice): lamp off, back to white, or a hue that is not what we sent; 4 s after our own command allows for the bulb's echo
+    if (lamp && now > this.graceUntil && now - this.lastCmd > 4000) {
+      const a = lamp.attributes, ls = this.lastSent;
+      if (lamp.state === "off" || (ls?.h != null && lamp.state === "on" && (a.color_mode === "color_temp" || !a.hs_color || hueDist(a.hs_color[0], ls.h) > 12 || Math.abs(a.hs_color[1] - ls.s) > 12))) { this.stop(); return; }
+    }
+    const mp = hass.states[cfg.entity];
+    if (mp?.state !== "playing") return; // paused / unavailable: the lamp keeps its colour (HA ends the mode after 2 min)
+    const key = mp.attributes.media_content_id || `${mp.attributes.media_title}|${mp.attributes.media_artist}`;
+    if (key !== this.trackKey && mp.attributes.entity_picture) {
+      this.trackKey = key; clearTimeout(this._t); const gen = ++this.gen;
+      this._t = setTimeout(() => this._extract(mp.attributes.entity_picture, gen, true), 1200); // coalesces skipping through tracks
+    }
+  },
+  _extract(url, gen, retry) {
+    const img = new Image();
+    img.onload = () => {
+      if (gen !== this.gen) return;
+      let c = null;
+      try { const cv = document.createElement("canvas"); cv.width = cv.height = 48; const cx = cv.getContext("2d", { willReadFrequently: true }); cx.drawImage(img, 0, 0, 48, 48); c = artColor(cx.getImageData(0, 0, 48, 48).data); } catch (e) { console.warn("panel: music art", e); }
+      this._apply(c, gen);
+    };
+    img.onerror = () => { if (gen === this.gen && retry) this._t = setTimeout(() => this._extract(url, gen, false), 3000); };
+    img.src = url;
+  },
+  async _apply(c, gen) {
+    const lamp = this.cfg.lamp, cur = Panel.hass.states[lamp]?.attributes?.hs_color || [30, 60];
+    let to; // target {h, s%}
+    if (c) { this.hold = c; to = { h: c.h, s: clamp(c.s * 1.4, 0.65, 1) * 100 }; }
+    else if (this.hold) return; // monochrome art: keep the current colour
+    else { this.lastSent = { k: 2700 }; this.lastCmd = Date.now(); Panel.hass.callService("light", "turn_on", { entity_id: lamp, color_temp_kelvin: 2700 }); return; }
+    const from = this.lastSent?.h != null ? this.lastSent : { h: cur[0], s: cur[1] };
+    if (this.lastSent?.h != null && hueDist(from.h, to.h) < 6 && Math.abs(from.s - to.s) < 8) return;
+    const dh = ((to.h - from.h + 540) % 360) - 180, N = 5;
+    for (let i = 1; i <= N; i++) {
+      if (gen !== this.gen) return;
+      const hs = this.cfg && Panel.hass.states[lamp]; if (hs?.state === "off" && Date.now() > this.graceUntil) { this.stop(); return; }
+      const h = (from.h + dh * (i / N) + 360) % 360, s = from.s + (to.s - from.s) * (i / N);
+      this.lastSent = { h, s }; this.lastCmd = Date.now();
+      Panel.hass.callService("light", "turn_on", { entity_id: lamp, hs_color: [Math.round(h * 10) / 10, Math.round(s * 10) / 10] });
+      if (i < N) await new Promise((r) => setTimeout(r, 300));
+    }
   },
 };
 
@@ -409,13 +571,14 @@ const SHEET_CSS = `
   .sec:first-child { margin-top: 6px; }
   .foot { font-size: 13px; font-weight: 500; color: var(--sh-fg-2); margin: 8px 4px 0; line-height: 1.4; }
   /* scenes */
-  .scenes { display:grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-  .scene { height: 112px; border-radius: 22px; padding: 14px; box-sizing:border-box; display:flex; flex-direction:column; justify-content:space-between;
+  .scenes { display:grid; grid-template-columns: repeat(var(--sn, 4), 1fr); gap: 10px; }
+  .scene { height: 112px; border-radius: 22px; padding: 14px 12px; box-sizing:border-box; display:flex; flex-direction:column; justify-content:space-between;
            background: var(--sh-fill); }
   .scene .si { width: 44px; height: 44px; border-radius: 22px; display:flex; align-items:center; justify-content:center; background: var(--sh-fill-2);
                transition: background-color .4s var(--ease-out), color .4s var(--ease-out); }
   .scene .si ha-icon { --mdc-icon-size: 24px; }
-  .scene .sn { font-size: 16px; font-weight: 600; }
+  .scene .sn { font-size: 16px; font-weight: 600; white-space:nowrap; }
+  .scene { transition: transform var(--dur-snappy) var(--spring-snappy), background-color .35s var(--ease-out), color .35s var(--ease-out); }
   .scene.active { background: rgba(255,255,255,.94); color:#1d1d1f; }
   .scene.active .si { background: #ffcc4d; color: #1d1d1f; }
   .scene.ran { animation: ran var(--dur-bouncy) var(--spring-bouncy); }
@@ -424,24 +587,45 @@ const SHEET_CSS = `
   ${TILE_CSS}
   .lamp.on .more { color:#1d1d1f; }
   .lamp.flat.on, .scene.active, .pw.on { box-shadow: 0 4px 18px rgba(0,0,0,.10); }
-  /* light detail */
-  .ld { display:grid; grid-template-columns: 168px 1fr; gap: 0 36px; align-items:start; padding-top: 6px; }
+  /* light detail (v4.5): brightness pill left; White | Colour on the right */
+  .ld { display:grid; grid-template-columns: 176px 1fr; gap: 0 28px; align-items:start; padding-top: 6px; }
   .bv { font-size: 40px; font-weight: 600; letter-spacing: -1px; text-align:center; margin-bottom: 14px; }
-  .pill { position:relative; width: 168px; height: 380px; border-radius: 44px; overflow:hidden; background: var(--sh-fill); touch-action:none;
+  .pill { position:relative; width: 176px; height: 420px; border-radius: 46px; overflow:hidden; background: var(--sh-fill); touch-action:none;
           transition: transform var(--dur-bouncy) var(--spring-bouncy); }
   .pill.drag { transition: none; }
   .pill .pf { position:absolute; inset:0; background: var(--lc, #fff); transform-origin: 50% 100%; transform: scaleY(0);
               transition: transform var(--dur-smooth) var(--spring-smooth), background-color .4s var(--ease-out); }
   .pill.drag .pf { transition: background-color .4s; }
-  .pill ha-icon { position:absolute; left:0; right:0; bottom: 26px; margin:0 auto; width:36px; height:36px; --mdc-icon-size: 36px; color: rgba(29,29,31,.55); pointer-events:none; }
+  .pill ha-icon { position:absolute; left:0; right:0; bottom: 28px; margin:0 auto; width:38px; height:38px; --mdc-icon-size: 38px; color: rgba(29,29,31,.55); pointer-events:none; }
   .pill.off ha-icon { color: var(--sh-fg-2); }
-  .opts { display:flex; flex-direction:column; }
-  .sws { display:flex; flex-wrap:wrap; gap: 12px; }
-  .sw { width: 56px; height: 56px; border-radius: 28px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08), 0 3px 10px rgba(0,0,0,.18); position:relative; }
-  .sw::after { content:""; position:absolute; inset:-5px; border-radius: 50%; border: 3px solid var(--sh-fg); opacity:0; transform: scale(.85);
+  .opts { display:flex; flex-direction:column; min-width:0; }
+  .tabs.two { min-height: 306px; }
+  .tabs { margin-top: 18px; } .opts > .seg + .tabs { margin-top: 18px; } .opts > .tabs:first-child { margin-top: 6px; }
+  .tab { display:none; } .tab.on { display:block; animation: tabin .28s var(--ease-out) both; }
+  @keyframes tabin { from { opacity:0; } }
+  .kel { position:relative; height: 56px; touch-action:none; cursor:pointer; }
+  .kel .kg { position:absolute; inset:0; border-radius: 28px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+  .kel .kt { position:absolute; left: 38px; right: 38px; top:0; bottom:0; }
+  .kel .kn { position:absolute; top: 6px; height: 44px; width: 76px; margin-left: -38px; box-sizing:border-box; border-radius: 22px; background:#fff; color:#1d1d1f;
+             font-size: 15px; font-weight: 700; display:flex; align-items:center; justify-content:center; box-shadow: 0 3px 10px rgba(0,0,0,.28); pointer-events:none; }
+  .kel.drag .kn { transform: scale(1.06); }
+  .kps { display:grid; grid-template-columns: repeat(3, 1fr); gap: 14px 8px; margin-top: 22px; }
+  .kp { display:flex; flex-direction:column; align-items:center; gap: 6px; min-height: 44px; position:relative; }
+  .kp i { width: 48px; height: 48px; border-radius: 24px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.1), 0 3px 10px rgba(0,0,0,.18); position:relative; }
+  .kp span { font-size: 13px; font-weight: 600; color: var(--sh-fg-2); }
+  .kp.sel span { color: var(--sh-fg); }
+  .kp i::after, .fav::after { content:""; position:absolute; inset:-5px; border-radius: 50%; border: 3px solid var(--sh-fg); opacity:0; transform: scale(.85);
                transition: opacity .25s var(--ease-out), transform var(--dur-snappy) var(--spring-snappy); }
-  .sw.sel::after { opacity:1; transform: none; }
-  .pw { margin-top: 26px; height: 60px; border-radius: 30px; display:flex; align-items:center; justify-content:center; gap: 10px; font-size: 17px; font-weight: 600;
+  .kp.sel i::after, .fav.sel::after { opacity:1; transform: none; }
+  .wheel { position:relative; width: 240px; height: 240px; margin: 0 auto; border-radius: 50%; touch-action:none; cursor:pointer;
+           background: radial-gradient(closest-side, #fff, rgba(255,255,255,0)), conic-gradient(from 0deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+           box-shadow: inset 0 0 0 1px rgba(0,0,0,.1), 0 6px 20px rgba(0,0,0,.2); }
+  .wheel .wn { position:absolute; left:50%; top:50%; width: 32px; height: 32px; margin: -16px 0 0 -16px; border-radius: 50%; box-sizing:border-box; border: 3px solid #fff;
+               box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 3px 10px rgba(0,0,0,.35); pointer-events:none; transition: transform var(--dur-snappy) var(--spring-snappy); }
+  .wheel.drag .wn { transform: scale(1.18); }
+  .favs { display:grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 20px; }
+  .fav { position:relative; aspect-ratio: 1; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.1), 0 3px 10px rgba(0,0,0,.18); }
+  .pw { margin-top: 22px; height: 60px; border-radius: 30px; display:flex; align-items:center; justify-content:center; gap: 10px; font-size: 17px; font-weight: 600;
         background: var(--sh-fill); }
   .pw ha-icon { --mdc-icon-size: 22px; }
   .pw.on { background: rgba(255,255,255,.94); color:#1d1d1f; }
@@ -523,68 +707,126 @@ const DEV_ICON = (n) => /macbook|mac|laptop|pc|computer/i.test(n) ? "mdi:laptop"
 const Pages = {
   /* Lights: scenes + every lamp (Home's "Lights" category view) */
   lights(p) {
-    const el = document.createElement("div");
+    const el = document.createElement("div"), S = p.scenes || [];
     el.innerHTML = `<div class="sub"></div>
-      ${p.scenes?.length ? `<div class="sec">Scenes</div><div class="scenes">${p.scenes.map((s, i) => `
-        <button class="scene press" data-i="${i}"><div class="si"><ha-icon icon="${esc(s.icon)}"></ha-icon></div><div class="sn">${esc(s.name)}</div></button>`).join("")}</div>` : ""}
+      ${S.length ? `<div class="sec">Scenes</div><div class="scenes" style="--sn:${S.length}">${S.map((s, i) => `
+        <button class="scene press" data-i="${i}" aria-pressed="false"><div class="si"><ha-icon icon="${esc(s.icon)}"></ha-icon></div><div class="sn">${esc(s.name)}</div></button>`).join("")}</div>` : ""}
       <div class="sec">Lights</div><div class="lamps"></div>`;
     const tiles = (p.lights || []).map((l) => lampTile(l, { flat: true, more: true, onOpen: () => Sheet.push({ type: "light", ...l }) }));
     tiles.forEach((t) => el.querySelector(".lamps").appendChild(t));
+    let pend = null, pt = null; // optimistic highlight: the tapped scene shows active at once (3 s) while the bulbs answer
+    const hl = (hass) => { const i = pend && Date.now() < pend.until ? pend.i : activeScene(S, hass); el.querySelectorAll(".scene").forEach((b) => { const on = +b.dataset.i === i; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); }); };
     el.querySelectorAll(".scene").forEach((b) => b.addEventListener("click", () => {
-      const s = p.scenes[+b.dataset.i]; haptic();
+      const s = S[+b.dataset.i], hass = Panel.hass; haptic();
       b.classList.remove("ran"); void b.offsetWidth; b.classList.add("ran");
-      Panel.hass.callService(s.entity.split(".")[0], "turn_on", { entity_id: s.entity });
+      const was = b.classList.contains("active");
+      if (s.toggle && was) { // tapping the active Music scene again ends it (and restores the lamp)
+        const off = s.off_entity || s.entity; pend = { i: -1, until: Date.now() + 3000 };
+        hass.callService(off.split(".")[0], "turn_on", { entity_id: off });
+      } else {
+        if (!s.match_entity) MusicSync.stop(); // any other scene is a manual takeover
+        const night = s.night_variables && Veil.night(), vars = night ? s.night_variables : s.variables;
+        pend = { i: +b.dataset.i, until: Date.now() + 3000 };
+        hass.callService(s.entity.split(".")[0], "turn_on", { entity_id: s.entity, ...(vars ? { variables: vars } : {}) });
+      }
+      hl(hass); clearTimeout(pt); pt = setTimeout(() => Panel.hass && hl(Panel.hass), 3100);
     }));
-    const match = (s, hass) => s.match && Object.entries(s.match).every(([e, [state, bri, k]]) => {
-      const st = hass.states[e]; if (!st || st.state !== state) return false;
-      if (state !== "on") return true;
-      return (bri == null || Math.abs(briPct(st) - bri) <= 4) && (k == null || (st.attributes.color_mode === "color_temp" && Math.abs(st.attributes.color_temp_kelvin - k) <= 200));
-    });
-    return { title: "Lights", el, sync(hass) {
+    return { title: "Lights", el, destroy() { clearTimeout(pt); }, sync(hass) {
       tiles.forEach((t) => t.update(hass));
       const n = (p.lights || []).filter((l) => hass.states[l.entity]?.state === "on").length;
       el.querySelector(".sub").textContent = n ? `${n} ${n === 1 ? "Light" : "Lights"} On` : "All Off";
-      el.querySelectorAll(".scene").forEach((b) => b.classList.toggle("active", !!match(p.scenes[+b.dataset.i], hass)));
+      hl(hass);
     } };
   },
 
-  /* one lamp: big brightness pill (fills with the lamp's colour), white + colour swatches, power */
+  /* one lamp (v4.5): big brightness pill, White | Colour (Colour only on bulbs with a colour mode), kelvin slider + named presets, hue/saturation wheel, favourites, power */
   light(p) {
     const el = document.createElement("div");
-    const st0 = Panel.hass.states[p.entity], a = st0?.attributes || {};
-    const kmin = a.min_color_temp_kelvin, kmax = a.max_color_temp_kelvin;
-    const ks = kmin ? [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round((kmin + (kmax - kmin) * f) / 100) * 100) : [];
-    const colour = (a.supported_color_modes || []).some((m) => COLOR_MODES.includes(m));
-    const C = [[255, 69, 58], [255, 159, 10], [255, 214, 10], [48, 209, 88], [100, 210, 255], [10, 132, 255], [94, 92, 230], [255, 55, 95]];
+    const st0 = Panel.hass.states[p.entity], a = st0?.attributes || {}, modes = a.supported_color_modes || [];
+    const kmin = a.min_color_temp_kelvin, kmax = a.max_color_temp_kelvin, hasK = !!(kmin && kmax && modes.includes("color_temp"));
+    const colour = modes.some((m) => COLOR_MODES.includes(m));
+    const PRE = [["Candle", 2200], ["Warm", 2700], ["Soft", 3500], ["Neutral", 4000], ["Cool", 5000], ["Daylight", 6500]];
+    let presets = hasK ? PRE.filter(([, k]) => k >= kmin && k <= kmax) : [];
+    const below = hasK ? PRE.filter(([, k]) => k < kmin) : [];
+    if (below.length && presets.length && presets[0][1] - kmin > 150) presets.unshift([below[below.length - 1][0], Math.round(kmin / 100) * 100]); // e.g. Tubelight (3000 K min): Warm = 3000
+    const FAV = [[255, 69, 58], [255, 159, 10], [48, 209, 88], [100, 210, 255], [10, 132, 255], [255, 55, 95]];
+    const grad = hasK ? `linear-gradient(90deg, ${[0, 1, 2, 3, 4, 5].map((i) => kelvinRgb(kmin + ((kmax - kmin) * i) / 5)).join(",")})` : "";
+    const icon = `<ha-icon icon="${esc(p.icon || "mdi:lightbulb")}"${p.icon_rotate ? ` style="rotate:${+p.icon_rotate}deg"` : ""}></ha-icon>`;
     el.innerHTML = `<div class="sub"></div><div class="ld">
-      <div><div class="bv"></div><div class="pill"><div class="pf"></div><ha-icon icon="${esc(p.icon || "mdi:lightbulb")}"></ha-icon></div></div>
+      <div><div class="bv"></div><div class="pill" role="slider" aria-label="Brightness"><div class="pf"></div>${icon}</div></div>
       <div class="opts">
-        ${ks.length ? `<div class="sec">White</div><div class="sws">${ks.map((k) => `<button class="sw" data-k="${k}" style="background:${kelvinRgb(k)}" aria-label="${k} K"></button>`).join("")}</div>` : ""}
-        ${colour ? `<div class="sec">Colour</div><div class="sws">${C.map((c) => `<button class="sw" data-c="${c}" style="background:rgb(${c})" aria-label="colour"></button>`).join("")}</div>` : ""}
+        ${colour && hasK ? segHtml("lt", ["White", "Colour"]) : ""}
+        <div class="tabs${colour && hasK ? " two" : ""}">
+          ${hasK ? `<div class="tab tw on">
+            <div class="kel" role="slider" aria-label="Colour temperature" aria-valuemin="${kmin}" aria-valuemax="${kmax}"><div class="kg" style="background:${grad}"></div><div class="kt"><b class="kn"></b></div></div>
+            <div class="kps">${presets.map(([n, k]) => `<button class="kp press" data-k="${k}" aria-label="${n} ${k} K"><i style="background:${kelvinRgb(k)}"></i><span>${n}</span></button>`).join("")}</div></div>` : ""}
+          ${colour ? `<div class="tab tc${hasK ? "" : " on"}"><div class="wheel" role="application" aria-label="Hue and saturation"><b class="wn"></b></div>
+            <div class="favs">${FAV.map((c) => `<button class="fav" data-c="${c}" style="background:rgb(${c})" aria-label="Favourite colour"></button>`).join("")}</div></div>` : ""}
+        </div>
         <button class="pw press"><ha-icon icon="mdi:power"></ha-icon><span></span></button>
       </div></div>`;
     const call = (svc, data = {}) => Panel.hass.callService("light", svc, { entity_id: p.entity, ...data });
+    const manual = () => { if (MusicSync.cfg?.lamp === p.entity) MusicSync.stop(); }; // choosing a colour / white / power ends the Music mode (brightness alone does not)
     const $ = (s) => el.querySelector(s);
-    let dragging = false, cur = 0;
-    const show = (v) => { cur = v; $(".pf").style.transform = `scaleY(${v / 100})`; $(".bv").textContent = v ? `${v}%` : "Off"; $(".pill").classList.toggle("off", v < 12); };
+    const drag = { b: false, k: false, w: false }; let block = 0;
+    const settle = () => { block = Date.now() + 2500; };
+    // brightness pill
+    let cur = 0;
+    const showB = (v) => { cur = v; $(".pf").style.transform = `scaleY(${v / 100})`; $(".bv").textContent = v >= BRI_OFF ? `${v}%` : "Off"; $(".pill").classList.toggle("off", v < 12); $(".pill").setAttribute("aria-valuenow", v); };
     bindSlider($(".pill"), {
       axis: "y", get: () => cur,
-      onInput: (v) => { dragging = true; show(v); },
-      onCommit: (v, final) => { if (final) { dragging = false; haptic(); } v <= 0 ? call("turn_off") : call("turn_on", { brightness_pct: v }); },
+      onInput: (v) => { drag.b = true; showB(v); },
+      onCommit: (v, final) => { if (final) { drag.b = false; settle(); haptic(); if (v < BRI_OFF) manual(); setBri(p.entity, v); } else if (v >= BRI_OFF) setBri(p.entity, v); },
     });
-    el.querySelectorAll("[data-k]").forEach((b) => b.addEventListener("click", () => { haptic(); call("turn_on", { color_temp_kelvin: +b.dataset.k }); }));
-    el.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => { haptic(); call("turn_on", { rgb_color: b.dataset.c.split(",").map(Number) }); }));
-    $(".pw").addEventListener("click", () => { haptic(); call("toggle"); });
+    // tabs
+    let tab = 0, lastMode = null;
+    const setTab = (i) => { tab = i; $(".lt")?.style.setProperty("--i", i); el.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.classList.contains(i ? "tc" : "tw"))); };
+    el.querySelectorAll(".lt button").forEach((b) => b.addEventListener("click", () => { haptic(); setTab(+b.dataset.i); }));
+    // colour temperature
+    let kv = 0, kCur = kmin || 0, kInit = false;
+    const showK = (v) => { kv = v; kCur = Math.round((kmin + ((kmax - kmin) * v) / 100) / 50) * 50; const n = $(".kn"); n.style.left = `${v}%`; n.textContent = `${kCur} K`; $(".kel").setAttribute("aria-valuenow", kCur); };
+    if (hasK) {
+      bindSlider($(".kel"), {
+        axis: "x", inset: 38, throttle: 300, get: () => kv,
+        onInput: (v) => { drag.k = true; showK(v); },
+        onCommit: (v, final) => { if (final) { drag.k = false; settle(); haptic(); } manual(); call("turn_on", { color_temp_kelvin: Math.round((kmin + ((kmax - kmin) * v) / 100) / 50) * 50 }); },
+      });
+      el.querySelectorAll("[data-k]").forEach((b) => b.addEventListener("click", () => { haptic(); manual(); settle(); showK(((+b.dataset.k - kmin) / (kmax - kmin)) * 100); call("turn_on", { color_temp_kelvin: +b.dataset.k }); }));
+    }
+    // hue / saturation wheel
+    let hs = [30, 0];
+    const showW = (h, sat) => { hs = [h, sat]; const t = (h * Math.PI) / 180, w = $(".wn"); w.style.left = `${50 + Math.sin(t) * sat / 2}%`; w.style.top = `${50 - Math.cos(t) * sat / 2}%`; w.style.background = hsvCss(h, sat); };
+    if (colour) {
+      const wheel = $(".wheel"); let wid = null, wlast = 0;
+      const at = (e) => { const r = wheel.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+        return [(Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360, Math.min(1, Math.hypot(dx, dy) / (r.width / 2)) * 100]; };
+      const move = (e, final) => { const [h, sat] = at(e); drag.w = !final; showW(h, sat); manual();
+        if (final || Date.now() - wlast > 300) { wlast = Date.now(); call("turn_on", { hs_color: [Math.round(h * 10) / 10, Math.round(sat * 10) / 10] }); } if (final) { settle(); haptic(); } };
+      wheel.addEventListener("pointerdown", (e) => { wid = e.pointerId; wheel.setPointerCapture(wid); wheel.classList.add("drag"); move(e, false); });
+      wheel.addEventListener("pointermove", (e) => { if (e.pointerId === wid) move(e, false); });
+      const end = (e) => { if (e.pointerId !== wid) return; wid = null; wheel.classList.remove("drag"); move(e, true); };
+      wheel.addEventListener("pointerup", end); wheel.addEventListener("pointercancel", () => { wid = null; drag.w = false; wheel.classList.remove("drag"); });
+      el.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => { haptic(); manual(); settle(); const c = b.dataset.c.split(",").map(Number), [h, sat] = rgbToHs(c); showW(h, sat); call("turn_on", { rgb_color: c }); }));
+    }
+    $(".pw").addEventListener("click", () => { haptic(); manual(); call("toggle"); });
     return { title: p.name || a.friendly_name, el, sync(hass) {
       const st = hass.states[p.entity]; if (!st) return;
-      const on = st.state === "on", sa = st.attributes;
-      // the big value already says "Off": the subtitle only adds information (white temperature / colour / no response)
-      $(".sub").textContent = st.state === "unavailable" ? "No Response" : on ? (sa.color_mode === "color_temp" ? `${sa.color_temp_kelvin} K` : "Colour") : "";
+      const on = st.state === "on", sa = st.attributes, idle = Date.now() > block;
+      // the big value already says "Off": the subtitle only adds information (music / white temperature / colour / no response)
+      $(".sub").textContent = st.state === "unavailable" ? "No Response" : on ? (MusicSync.active(hass, p.entity) ? "Music" : sa.color_mode === "color_temp" ? `${sa.color_temp_kelvin} K` : "Colour") : "";
       $(".pill").style.setProperty("--lc", on ? lightColor(st) : "#fff");
-      if (!dragging) show(briPct(st));
+      if (!drag.b && idle) showB(briPct(st));
       $(".pw").classList.toggle("on", on); $(".pw span").textContent = on ? "Turn Off" : "Turn On";
-      el.querySelectorAll("[data-k]").forEach((b) => b.classList.toggle("sel", on && sa.color_mode === "color_temp" && Math.abs(+b.dataset.k - sa.color_temp_kelvin) < 260));
-      el.querySelectorAll("[data-c]").forEach((b) => b.classList.toggle("sel", on && COLOR_MODES.includes(sa.color_mode) && b.dataset.c === sa.rgb_color?.join(",")));
+      if (on && sa.color_mode !== lastMode) { lastMode = sa.color_mode; if (colour && hasK) setTab(COLOR_MODES.includes(sa.color_mode) ? 1 : 0); }
+      if (hasK) {
+        if (on && sa.color_temp_kelvin && !drag.k && idle) { kInit = true; showK(clamp(((sa.color_temp_kelvin - kmin) / (kmax - kmin)) * 100, 0, 100)); }
+        else if (!kInit && !drag.k) { kInit = true; showK(50); }
+        el.querySelectorAll("[data-k]").forEach((b) => b.classList.toggle("sel", on && sa.color_mode === "color_temp" && Math.abs(+b.dataset.k - sa.color_temp_kelvin) <= 120));
+      }
+      if (colour) {
+        if (on && sa.hs_color && !drag.w && idle) showW(sa.hs_color[0], sa.hs_color[1]);
+        el.querySelectorAll("[data-c]").forEach((b) => { const [h, sat] = rgbToHs(b.dataset.c.split(",").map(Number)); b.classList.toggle("sel", on && COLOR_MODES.includes(sa.color_mode) && !!sa.hs_color && hueDist(sa.hs_color[0], h) <= 10 && Math.abs(sa.hs_color[1] - sat) <= 18); });
+      }
     } };
   },
 
@@ -592,7 +834,7 @@ const Pages = {
   settings(p) {
     const el = document.createElement("div");
     const APP = ["Automatic", "Light", "Dark"], IDLE = [[60, "1 min"], [120, "2 min"], [300, "5 min"], [0, "Never"]];
-    const seg = (cls, labels) => `<div class="seg wide ${cls}" style="--n:${labels.length}"><div class="th"></div>${labels.map((l, i) => `<button data-i="${i}">${esc(l)}</button>`).join("")}</div>`;
+    const seg = segHtml;
     const bl = p.backlight || "input_select.panel_backlight_override", bn = p.backlight_pct || "input_number.panel_backlight_pct";
     const hasBL = !!(Panel.hass.states[bl] && Panel.hass.states[bn]);
     el.innerHTML = `
@@ -1223,30 +1465,28 @@ class PanelLightsCard extends PanelBase {
       .hd .s { font-size: 17px; font-weight: 500; margin-left: 8px; }
       .grid { flex:1; display:grid; grid-template-columns: repeat(${Math.min(L.length, this._config.columns || 2)}, 1fr); gap: 14px; }
       .lamp { height: 100%; }
-      /* tall tiles when Now Playing is a mini player: icon top, name + status + a larger brightness bar at the bottom */
-      .wrap.tall .lamp.withbar { justify-content: space-between; padding: 22px 22px 18px; gap: 14px; }
-      .wrap.tall .lamp .row { flex: 1; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 12px; }
+      /* tall tiles when Now Playing is a mini player: icon top, name + status at the bottom; the fill rises from the bottom as you drag */
+      .wrap.tall .lamp { flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 22px; gap: 14px; }
       .wrap.tall .lamp .ic { width: 64px; height: 64px; border-radius: 32px; }
       .wrap.tall .lamp .ic ha-icon { --mdc-icon-size: 34px; }
       .wrap.tall .lamp .tx { flex: 0 0 auto; width: 100%; }
       .wrap.tall .lamp .nm { font-size: 24px; letter-spacing: -.4px; }
       .wrap.tall .lamp .st { font-size: 18px; margin-top: 4px; }
-      .wrap.tall .lamp .bri { height: 44px; }
-      .wrap.tall .lamp .bt { height: 14px; border-radius: 7px; }
     </style>
     <div class="wrap"><button class="hd press" aria-label="Lights and scenes"><span class="t">Lights</span><ha-icon icon="mdi:chevron-right"></ha-icon><span class="s muted"></span></button>
       <div class="grid"></div></div>`;
     const $ = (s) => this._root.querySelector(s);
     const openAll = (r) => Sheet.open({ type: "lights", lights: L, scenes: this._config.scenes || [] }, r);
     $(".hd").addEventListener("click", () => { haptic(); openAll($(".hd").getBoundingClientRect()); });
-    this._tiles = L.map((l) => lampTile(l, { bar: this._config.brightness_bar !== false, onOpen: (r) => Sheet.open({ type: "light", ...l }, r) }));
+    this._tiles = L.map((l) => lampTile(l, { onOpen: (r) => Sheet.open({ type: "light", ...l }, r) }));
     this._tiles.forEach((t) => $(".grid").appendChild(t));
     Stage.lights = this; this.setTall(Stage.mode === "mini");
   }
   flipEl() { return this._root?.querySelector(".wrap"); }
-  setTall(on) { this._root?.querySelector(".wrap")?.classList.toggle("tall", on); }
+  setTall(on) { this._root?.querySelector(".wrap")?.classList.toggle("tall", on); this._tiles?.forEach((t) => t.relayout?.()); }
   _update() {
     if (!this._built) return;
+    MusicSync.tick(this._hass, this._config.music_sync);
     this._tiles.forEach((t) => t.update(this._hass));
     const n = (this._config.lights || []).filter((l) => this._hass.states[l.entity]?.state === "on").length;
     const s = n ? `${n} On` : "All Off", el = this._root.querySelector(".hd .s");

@@ -57,27 +57,40 @@ views:
             delay: 120
             view_layout: { grid-area: forecast }
 
-          # "Lights >" opens the Lights sheet (scenes + all lamps). Tap a lamp = on/off, hold = brightness/colour.
-          # A scene shows as active when every listed light matches [state, brightness %, kelvin].
+          # "Lights >" opens the Lights sheet (scenes + all lamps). Lamp tile: tap = on/off, drag the tile = brightness (drag to the bottom/left edge = off), hold = controls.
+          # A scene shows as active when the lights match its `match` targets (+-4 % brightness, +-200 K; map form allows hs: [hue, sat]; the most recently triggered wins).
+          # Quote "on" / "off" (unquoted they become booleans; the panel tolerates both). The targets MUST mirror packages/panel.yaml (scripts) - there is no single source of truth. All Off has no match on purpose (never highlights).
+          # Music: match_entity = the mode's input_boolean; tapping it again runs off_entity (stop + restore the Lamp); `variables` / `night_variables` go to the script.
+          # music_sync (packages/music.yaml): the kiosk session tints `lamp` to the album art of `entity` while `boolean` is on.
+          # icon_rotate: degrees to rotate the icon glyph (the MDI tube is diagonal; -45 lays it flat).
           - type: custom:panel-lights-card
             delay: 180
             view_layout: { grid-area: lights }
+            music_sync: { entity: media_player.spotify, lamp: light.wiz_rgbw_tunable_e25658, boolean: input_boolean.panel_music_sync }
             lights:
               - { entity: light.wiz_rgbw_tunable_e25658, name: Lamp, icon: "mdi:lamp" }
-              - { entity: light.wiz_tunable_white_bc598e, name: Tubelight, icon: "mdi:lightbulb-fluorescent-tube" }
+              - { entity: light.wiz_tunable_white_bc598e, name: Tubelight, icon: "mdi:lightbulb-fluorescent-tube", icon_rotate: -45 }
             scenes:
               - entity: script.panel_scene_relax
                 name: Relax
                 icon: mdi:sofa
-                match: { light.wiz_rgbw_tunable_e25658: [on, 45, 3000], light.wiz_tunable_white_bc598e: [on, 45, 3000] }
+                match: { light.wiz_rgbw_tunable_e25658: ["on", 45, 3000], light.wiz_tunable_white_bc598e: ["on", 45, 3000] }
               - entity: script.panel_scene_focus
                 name: Focus
                 icon: mdi:lightbulb-on
-                match: { light.wiz_rgbw_tunable_e25658: [on, 100, 5000], light.wiz_tunable_white_bc598e: [on, 100, 5000] }
+                match: { light.wiz_rgbw_tunable_e25658: ["on", 100, 5000], light.wiz_tunable_white_bc598e: ["on", 100, 5000] }
               - entity: script.panel_scene_night
                 name: Night
                 icon: mdi:weather-night
-                match: { light.wiz_rgbw_tunable_e25658: [on, 8, 2200], light.wiz_tunable_white_bc598e: [off] }
+                match: { light.wiz_rgbw_tunable_e25658: ["on", 8, 2200], light.wiz_tunable_white_bc598e: ["off"] }
+              - entity: script.panel_scene_music
+                name: Music
+                icon: mdi:music
+                match_entity: input_boolean.panel_music_sync
+                toggle: true
+                off_entity: script.panel_music_stop
+                variables: { brightness: 60 }
+                night_variables: { brightness: 15 }
               - { entity: script.panel_all_off, name: All Off, icon: "mdi:power" }
 
           - type: custom:panel-ambient-card
