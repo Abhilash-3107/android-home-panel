@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.14.0";
+const PANEL_VERSION = "4.14.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1327,6 +1327,7 @@ const Sheet = {
         <header><button class="lead press" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button><div class="ttl"></div><div></div></header>
         <div class="pages"></div></div>`;
     const $ = (s) => this.root.querySelector(s);
+    this.root.addEventListener("click", (e) => { if (Date.now() - (this._openAt || 0) < 400) { e.stopPropagation(); e.preventDefault(); } }, true); // v4.14.1: no tap-through on open
     $(".dim").addEventListener("click", () => this.close());
     $(".lead").addEventListener("click", () => { haptic(); this.stack.length > 1 ? this.back() : this.close(); });
     addEventListener("keydown", (e) => { if (e.key === "Escape" && this.isOpen) this.close(); });
@@ -1387,7 +1388,7 @@ const Sheet = {
     pages.innerHTML = "";
     const pg = this._make(page);
     this.stack = [pg]; pages.appendChild(pg.node); this._chrome(); pg.sync(Panel.hass);
-    this.origin = rect || null;
+    this.origin = rect || null; this._openAt = Date.now();
     // zoom out of the source element: start at its centre and roughly its width
     sh.classList.add("drag", "nh");
     this._toOrigin();
@@ -2156,7 +2157,11 @@ class PanelMediaCard extends PanelBase {
       g.addEventListener("pointerdown", (e) => { if (e.button > 0 || e.target.closest("button")) return; down = { x: e.clientX, y: e.clientY }; g.classList.add("squeeze"); });
       g.addEventListener("pointermove", (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) cancel(); });
       g.addEventListener("pointercancel", cancel); g.addEventListener("pointerleave", cancel);
-      g.addEventListener("pointerup", () => { if (!down) return; cancel(); haptic(); Sheet.open({ type: "nowplaying", entity: this._config.entity }, g.getBoundingClientRect()); });
+      // v4.14.1: open on "click", not pointerup. Opening at pointerup put the sheet under the finger before the click fired,
+      // so the click landed on the sheet (a Recent row) and played it.
+      let armed = false;
+      g.addEventListener("pointerup", () => { armed = !!down; cancel(); });
+      g.addEventListener("click", (e) => { if (!armed || e.target.closest("button")) return; armed = false; haptic(); Sheet.open({ type: "nowplaying", entity: this._config.entity }, g.getBoundingClientRect()); });
     }
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
     const lib = (r) => Sheet.open({ type: "spotify", entity: this._config.entity }, r);
