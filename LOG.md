@@ -540,3 +540,12 @@ Files: `www/panel/panel.js` (v4.1.0), `configuration.yaml` (`?v=4.1.0`), `dashbo
   3. Automation `panel_spotify_fast_poll` (packages/panel.yaml): `homeassistant.update_entity` on the Spotify player every 10 s → new playback shows within ~10 s.
 - **Verified:** no kiosk reloads after relaunch, no Spotify errors since restart, Now Playing live on the tablet (screens/v4.1.2-main.png). Wi-Fi itself was healthy (RSSI −46, no drops).
 - **Undo:** `git revert <this commit>`; Fully: set `reloadOnInternet true` in fully-prefs.sh and rerun it as root; `tools/deploy-config restart`.
+
+## Phase 5.4 — brightness slider in Settings (v4.2.0) — 2026-12-02
+- **What:** Settings → Brightness is now a slider plus an **Automatic** switch (iPadOS Display & Brightness), replacing the Schedule/Auto/Bright/Dim segmented control.
+  - Slider → `input_number.panel_backlight_pct` (3–100 %) and `input_select.panel_backlight_override = Manual`. Automatic on → `Schedule` (adaptive by day, 35 % from 21:30, 6 % from 23:00; Low Power cap as before).
+  - Manual lasts until the next scheduled change (new automation `kiosk_panel_backlight_resume_schedule` at 06:00/21:30/23:00) or an HA restart, so night dimming can't be forgotten.
+  - `input_select.panel_backlight_override` options are now `Schedule`, `Manual` (Auto/Bright/Dim removed; `bright_pct` var gone).
+- **Bridge:** `panel-bridge.sh` now checks the backlight request every 1 s (builtin read) and applies a change at once → ~1 s from slider to screen (was up to 5 s). Previous copy kept as `/data/adb/ha/panel-bridge.sh.bak`.
+- **Verified on the tablet:** API set 30 % → applied in ~1 s (screen_brightness 77/255); drag 30→81 % → Manual, 207/255; Automatic switch → Schedule, adaptive mode back on. Screens: v4.2-settings-brightness-*.png.
+- **Undo:** `git revert <this commit>`, restore the bridge (`cp /data/adb/ha/panel-bridge.sh.bak /data/adb/ha/panel-bridge.sh`, kill + restart it as in Phase 4c) and `tools/deploy-config restart`.

@@ -22,7 +22,8 @@
 #    Real plug/unplug is caught within 1 s: every second the ac/usb `online` sysfs nodes are
 #    read with shell builtins, and a change triggers an immediate battery read.
 #
-# Cheap polling: the loop ticks every second but only reads two sysfs nodes then (builtins).
+# Cheap polling: the loop ticks every second but only reads two sysfs nodes and $REQ then (builtins);
+# a changed backlight request is applied within ~1 s.
 # Every $POLL s the small request files are read (builtins) and `dumpsys battery` runs once.
 # `settings` (a JVM) runs only on change and every $REASSERT s; the watchdog runs two
 # `dumpsys` (native, ~20 ms) every $WD_EVERY s.
@@ -166,6 +167,11 @@ while [ ! -f "$DISABLE" ]; do
     plug="$a$u"; battery "sysfs plug change"
   fi
   plug="$a$u"
+  # 1 s fast path: a new backlight request (Settings slider) is applied at once instead of on the next poll
+  if [ "$tick" -lt "$POLL" ] && [ -f "$REQ" ]; then
+    v1=""; read -r v1 < "$REQ"
+    [ -n "$v1" ] && [ "$v1" != "$last" ] && [ "$v1" != "$bad" ] && tick=$POLL
+  fi
   if [ "$tick" -lt "$POLL" ]; then
     sleep 1; tick=$((tick + 1)); since=$((since + 1)); wd_since=$((wd_since + 1)); b_since=$((b_since + 1))
     continue

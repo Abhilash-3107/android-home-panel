@@ -22,7 +22,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.1.2";
+const PANEL_VERSION = "4.2.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -432,6 +432,14 @@ const SHEET_CSS = `
   .sw2.on { background: #34c759; }
   .sw2.on::after { transform: translateX(25px); }
   .ver { text-align:center; font-size: 12px; color: var(--sh-fg-3); margin-top: 22px; }
+  /* brightness slider (Control Center style fill, inside a grouped row) */
+  .brow { gap: 14px; }
+  .brow .bi { --mdc-icon-size: 20px; color: var(--sh-fg-2); flex-shrink:0; } .brow .bi.big { --mdc-icon-size: 26px; }
+  .bbar { flex:1; position:relative; height: 34px; border-radius: 17px; background: var(--sh-fill); overflow:hidden; touch-action: none; cursor: pointer; }
+  .bbar .bf { position:absolute; inset:0; background: var(--sh-fg); opacity: .92; transform-origin: 0 50%; transform: scaleX(.5);
+              transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
+  .bbar.drag .bf { transition: opacity .3s; }
+  .bbar.auto .bf { opacity: .45; }
   .sub:empty { visibility:hidden; }
   /* weather sheet */
   .wnow { text-align:center; margin: -4px 0 6px; }
@@ -542,12 +550,17 @@ const Pages = {
     const el = document.createElement("div");
     const APP = ["Automatic", "Light", "Dark"], IDLE = [[60, "1 min"], [120, "2 min"], [300, "5 min"], [0, "Never"]];
     const seg = (cls, labels) => `<div class="seg wide ${cls}" style="--n:${labels.length}"><div class="th"></div>${labels.map((l, i) => `<button data-i="${i}">${esc(l)}</button>`).join("")}</div>`;
-    const bl = p.backlight || "input_select.panel_backlight_override", BL = Panel.hass.states[bl]?.attributes.options || [];
+    const bl = p.backlight || "input_select.panel_backlight_override", bn = p.backlight_pct || "input_number.panel_backlight_pct";
+    const hasBL = !!(Panel.hass.states[bl] && Panel.hass.states[bn]);
     el.innerHTML = `
       <div class="sec">Appearance</div>${seg("app", APP)}
       <div class="foot">Automatic switches to Dark at sunset and to Light at sunrise.</div>
-      ${BL.length ? `<div class="sec">Brightness</div>${seg("bl", BL)}
-      <div class="foot">Schedule dims the screen in the evening and again late at night.</div>` : ""}
+      ${hasBL ? `<div class="sec">Brightness</div>
+      <div class="group">
+        <div class="row brow"><ha-icon class="bi" icon="mdi:brightness-5"></ha-icon><div class="bbar" role="slider" aria-label="Brightness"><div class="bf"></div></div><ha-icon class="bi big" icon="mdi:brightness-7"></ha-icon></div>
+        <div class="row"><span class="lbl">Automatic</span><button class="sw2 bauto" aria-label="Automatic brightness"></button></div>
+      </div>
+      <div class="foot">Automatic adjusts to the room by day and dims the screen in the evening and at night. Moving the slider turns it off until the next change.</div>` : ""}
       <div class="sec">Idle Screen</div>${seg("idle", IDLE.map((x) => x[1]))}
       <div class="group" style="margin-top:12px">
         <div class="row"><span class="lbl">Dim at Night</span><button class="sw2" aria-label="Dim at night"></button></div>
@@ -560,10 +573,25 @@ const Pages = {
       haptic(); el.querySelector(".app").style.setProperty("--i", b.dataset.i);
       if (Panel.hass.states[ent]) Panel.hass.callService("input_select", "select_option", { entity_id: ent, option: APP[+b.dataset.i] });
     }));
-    el.querySelectorAll(".bl button").forEach((b) => b.addEventListener("click", () => {
-      haptic(); el.querySelector(".bl").style.setProperty("--i", b.dataset.i);
-      Panel.hass.callService("input_select", "select_option", { entity_id: bl, option: BL[+b.dataset.i] });
-    }));
+    // Brightness (iPadOS Display & Brightness): slider = manual level, Automatic = the schedule (adaptive by day, dim at night)
+    let bDrag = false, bCur = 50, bAuto = true;
+    const bShow = (v) => { bCur = v; el.querySelector(".bf").style.transform = `scaleX(${clamp(v, 0, 100) / 100})`; el.querySelector(".bbar").setAttribute("aria-valuenow", v); };
+    const bPaint = () => { el.querySelector(".bauto").classList.toggle("on", bAuto); el.querySelector(".bbar").classList.toggle("auto", bAuto); };
+    if (hasBL) {
+      bindSlider(el.querySelector(".bbar"), {
+        get: () => bCur, throttle: 250,
+        onInput: (v) => { bDrag = true; bAuto = false; bPaint(); bShow(Math.max(3, v)); },
+        onCommit: (v, final) => {
+          if (final) { bDrag = false; haptic(); }
+          Panel.hass.callService("input_number", "set_value", { entity_id: bn, value: Math.max(3, v) });
+          if (Panel.hass.states[bl]?.state !== "Manual") Panel.hass.callService("input_select", "select_option", { entity_id: bl, option: "Manual" });
+        },
+      });
+      el.querySelector(".bauto").addEventListener("click", () => {
+        haptic(); bAuto = !bAuto; bPaint();
+        Panel.hass.callService("input_select", "select_option", { entity_id: bl, option: bAuto ? "Schedule" : "Manual" });
+      });
+    }
     const paintIdle = () => el.querySelector(".idle").style.setProperty("--i", Math.max(0, IDLE.findIndex((x) => x[0] === Prefs.get("idle"))));
     el.querySelectorAll(".idle button").forEach((b) => b.addEventListener("click", () => { haptic(); Prefs.set("idle", IDLE[+b.dataset.i][0]); paintIdle(); }));
     const sw = el.querySelector(".sw2");
@@ -572,11 +600,11 @@ const Pages = {
     el.querySelector("[data-a=preview]").addEventListener("click", () => { Sheet.close(); setTimeout(() => Ambient.show(true), 350); });
     // v4.1: the "More" row is gone until More has real content (it may return as a sheet); /dashboard-panel/more still works by URL.
     paintIdle(); paintSw();
-    return { title: "Settings", h: BL.length ? 700 : 590, el, sync(hass) {
+    return { title: "Settings", h: hasBL ? 790 : 590, el, sync(hass) {
       const st = hass.states[ent];
       el.querySelector(".app").style.opacity = st ? "" : ".4";
       if (st) el.querySelector(".app").style.setProperty("--i", Math.max(0, APP.indexOf(st.state)));
-      const b = hass.states[bl]; if (b && el.querySelector(".bl")) el.querySelector(".bl").style.setProperty("--i", Math.max(0, BL.indexOf(b.state)));
+      if (hasBL && !bDrag) { bAuto = hass.states[bl]?.state !== "Manual"; bPaint(); bShow(+hass.states[bn]?.state || 50); }
     } };
   },
 
