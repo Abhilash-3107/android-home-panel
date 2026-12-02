@@ -7,6 +7,8 @@
  * v4 (Phase 5, HIG polish — docs/HIG-AUDIT.md): light appearance = light glass + dark ink via --card-* tokens,
  * weather consolidated into one widget, quiet route button, consistent filled icons, skeleton loading,
  * Reduce Transparency / Increase Contrast support.
+ * v4.1: mini player + tall lamp tiles when nothing is playing (Stage), clock weight 250, StandBy-style red night idle face,
+ * "More" removed from Settings.
  *  custom:panel-media-card     Now Playing: artwork, progress, transport, volume + "Play On" route button
  *  custom:panel-lights-card    "Lights ›" section (opens Lights sheet with scenes) + lamp tiles (tap = toggle, hold = controls)
  *  custom:panel-ambient-card   invisible; idle "Flow" face, pixel shift
@@ -20,7 +22,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.0.3";
+const PANEL_VERSION = "4.1.0";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -298,6 +300,44 @@ const Veil = { // burn-in pixel shift + night window (backlight itself is dimmed
   },
 };
 
+const nightWindow = () => { const c = Ambient.cfg || {}, f = (h) => `${String(h).padStart(2, "0")}:00`; return `${f(c.dim_from ?? 23)} to ${f(c.dim_until ?? 6)}`; };
+
+/* ---------- main-page layout modes (v4.1) ----------
+   "full": Now Playing is the big card (music playing, or paused only briefly).
+   "mini": nothing is playing → Now Playing collapses to a mini player (art, title, play, Play On) and the lights take
+   the freed height (HIG Widgets: avoid sparse layouts; HomeView Home Modular). The left column never moves.
+   The grid belongs to layout-card, so the mode swaps its rows/areas inline and restores the originals for "full".
+   Motion: FLIP on inner elements (the cards' hosts keep their panel-in fill), transform/opacity only, --spring-sheet. */
+const Stage = {
+  mode: null, media: null, lights: null, orig: null,
+  grid() { let g = this.media; while (g && !(g instanceof Element && getComputedStyle(g).display === "grid")) g = g.parentElement || g.getRootNode?.()?.host; return g; },
+  set(mode, cfg = {}) {
+    if (mode === this.mode || !this.media) return;
+    const g = this.grid(); if (!g) return;
+    const first = this.mode == null; this.mode = mode;
+    if (!this.orig) this.orig = { rows: g.style.gridTemplateRows, areas: g.style.gridTemplateAreas, cs: getComputedStyle(g).gridTemplateRows.split(" ") };
+    const mg = this.media.flipEl?.(), lw = this.lights?.flipEl?.(), b1 = mg?.getBoundingClientRect(), b2 = lw?.getBoundingClientRect();
+    const H = cfg.mini_height || 132, cs = this.orig.cs, gap = parseFloat(getComputedStyle(g).rowGap) || 18;
+    if (mode === "mini") {
+      if (matchMedia("(max-width: 900px)").matches) g.style.gridTemplateRows = `${cs[0]} ${H}px ${cs[2]} ${cs[3]}`;
+      else { g.style.gridTemplateRows = `${H}px ${parseFloat(cs[0]) - gap - H}px minmax(0, 1fr)`; g.style.gridTemplateAreas = '"hero media" "hero lights" "forecast lights"'; }
+    } else { g.style.gridTemplateRows = this.orig.rows; g.style.gridTemplateAreas = this.orig.areas; }
+    this.media.setMini?.(mode === "mini"); this.lights?.setTall?.(mode === "mini");
+    if (first) return;
+    this.media.morph?.();
+    if (REDUCED) return;
+    const flip = (el, b, scale) => {
+      if (!el || !b) return; const a = el.getBoundingClientRect(); if (!a.height) return;
+      el.style.transition = "none"; el.style.transformOrigin = "50% 0";
+      el.style.transform = `translateY(${b.top - a.top}px)${scale ? ` scaleY(${b.height / a.height})` : ""}`;
+      el.getBoundingClientRect();
+      el.style.transition = "transform var(--dur-sheet) var(--spring-sheet)"; el.style.transform = "";
+      setTimeout(() => { el.style.transition = ""; el.style.transformOrigin = ""; }, 900);
+    };
+    flip(mg, b1, true); flip(lw, b2, false);
+  },
+};
+
 /* ---------- the sheet: one at a time, pages pushed inside it ---------- */
 const SHEET_CSS = `
   :host { position:fixed; inset:0; z-index: 9; pointer-events:none; font-family: var(--panel-font, Inter, system-ui, sans-serif);
@@ -513,10 +553,7 @@ const Pages = {
         <div class="row"><span class="lbl">Dim at Night</span><button class="sw2" aria-label="Dim at night"></button></div>
         <button class="row btn" data-a="preview"><span class="lbl">Show Idle Screen Now</span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>
       </div>
-      <div class="foot">The idle screen appears when the panel hasn't been touched. Dim at Night softens it from 23:00 to 06:00.</div>
-      <div class="group" style="margin-top:22px">
-        <button class="row btn" data-a="more"><ha-icon class="ri" icon="mdi:view-grid-outline"></ha-icon><span class="lbl">More</span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>
-      </div>
+      <div class="foot">The idle screen appears when the panel hasn't been touched. Dim at Night turns it a dim red from ${nightWindow()}, like StandBy at night.</div>
       <div class="ver">Panel ${PANEL_VERSION}</div>`;
     const ent = p.appearance || "input_select.panel_appearance";
     el.querySelectorAll(".app button").forEach((b) => b.addEventListener("click", () => {
@@ -533,9 +570,9 @@ const Pages = {
     const paintSw = () => sw.classList.toggle("on", !!Prefs.get("nightDim"));
     sw.addEventListener("click", () => { haptic(); Prefs.set("nightDim", !Prefs.get("nightDim")); paintSw(); });
     el.querySelector("[data-a=preview]").addEventListener("click", () => { Sheet.close(); setTimeout(() => Ambient.show(true), 350); });
-    el.querySelector("[data-a=more]").addEventListener("click", () => { Sheet.close(); navigate(p.more || "/dashboard-panel/more"); });
+    // v4.1: the "More" row is gone until More has real content (it may return as a sheet); /dashboard-panel/more still works by URL.
     paintIdle(); paintSw();
-    return { title: "Settings", h: BL.length ? 752 : 640, el, sync(hass) {
+    return { title: "Settings", h: BL.length ? 700 : 590, el, sync(hass) {
       const st = hass.states[ent];
       el.querySelector(".app").style.opacity = st ? "" : ".4";
       if (st) el.querySelector(".app").style.setProperty("--i", Math.max(0, APP.indexOf(st.state)));
@@ -918,7 +955,7 @@ class PanelHeroCard extends PanelBase {
       .bst .bat { font-size: 16px; }
       ${BATT_CSS}
       .opt ha-icon { --mdc-icon-size: 24px; }
-      .time { font-size: 228px; font-weight: 200; letter-spacing: -11px; line-height: .9; margin: 10px 0 0 -8px; user-select:none; -webkit-user-select:none;
+      .time { font-size: 228px; font-weight: 250; letter-spacing: -11px; line-height: .9; margin: 10px 0 0 -8px; user-select:none; -webkit-user-select:none;
               text-shadow: 0 4px 24px var(--wall-shadow, rgba(0,0,0,.10)); display:flex; }
       .time .dg { display:inline-block; transition: transform var(--dur-smooth) var(--spring-smooth), opacity .35s var(--ease-out); }
       .time .dg.out { transform: translateY(-28%); opacity: 0; transition: transform .2s var(--ease-in), opacity .18s var(--ease-in); }
@@ -1080,6 +1117,16 @@ class PanelLightsCard extends PanelBase {
       .hd .s { font-size: 17px; font-weight: 500; margin-left: 8px; }
       .grid { flex:1; display:grid; grid-template-columns: repeat(${Math.min(L.length, this._config.columns || 2)}, 1fr); gap: 14px; }
       .lamp { height: 100%; }
+      /* tall tiles when Now Playing is a mini player: icon top, name + status + a larger brightness bar at the bottom */
+      .wrap.tall .lamp.withbar { justify-content: space-between; padding: 22px 22px 18px; gap: 14px; }
+      .wrap.tall .lamp .row { flex: 1; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 12px; }
+      .wrap.tall .lamp .ic { width: 64px; height: 64px; border-radius: 32px; }
+      .wrap.tall .lamp .ic ha-icon { --mdc-icon-size: 34px; }
+      .wrap.tall .lamp .tx { flex: 0 0 auto; width: 100%; }
+      .wrap.tall .lamp .nm { font-size: 24px; letter-spacing: -.4px; }
+      .wrap.tall .lamp .st { font-size: 18px; margin-top: 4px; }
+      .wrap.tall .lamp .bri { height: 44px; }
+      .wrap.tall .lamp .bt { height: 14px; border-radius: 7px; }
     </style>
     <div class="wrap"><button class="hd press" aria-label="Lights and scenes"><span class="t">Lights</span><ha-icon icon="mdi:chevron-right"></ha-icon><span class="s muted"></span></button>
       <div class="grid"></div></div>`;
@@ -1088,7 +1135,10 @@ class PanelLightsCard extends PanelBase {
     $(".hd").addEventListener("click", () => { haptic(); openAll($(".hd").getBoundingClientRect()); });
     this._tiles = L.map((l) => lampTile(l, { bar: this._config.brightness_bar !== false, onOpen: (r) => Sheet.open({ type: "light", ...l }, r) }));
     this._tiles.forEach((t) => $(".grid").appendChild(t));
+    Stage.lights = this; this.setTall(Stage.mode === "mini");
   }
+  flipEl() { return this._root?.querySelector(".wrap"); }
+  setTall(on) { this._root?.querySelector(".wrap")?.classList.toggle("tall", on); }
   _update() {
     if (!this._built) return;
     this._tiles.forEach((t) => t.update(this._hass));
@@ -1167,6 +1217,21 @@ class PanelMediaCard extends PanelBase {
       .route { width: 52px; height: 52px; border-radius: 26px; display:flex; align-items:center; justify-content:center; background: var(--card-fill-2, rgba(255,255,255,.14)); flex-shrink:0; }
       .route ha-icon { --mdc-icon-size: 26px; }
       .route.cta { background: var(--card-fg, #fff); color: var(--card-bg-ink, #1d1d1f); }
+      /* mini player (nothing playing): art, title, play, Play On in one row */
+      .glass.mini { flex-direction: row; align-items: center; gap: 14px; padding: 18px 20px 18px 18px; }
+      .glass.mini .cap, .glass.mini .prog, .glass.mini [data-a=prev], .glass.mini [data-a=next], .glass.mini .vol > ha-icon, .glass.mini .vs { display:none; }
+      .glass.mini .top { flex: 1; min-width: 0; margin: 0; align-items: center; gap: 16px; }
+      .glass.mini .art, .glass.mini .art.paused { width: 96px; height: 96px; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,.22); transform: none; }
+      .glass.mini .art ha-icon { width: 40px; height: 40px; --mdc-icon-size: 40px; }
+      .glass.mini .meta { padding: 0; }
+      .glass.mini .t { font-size: 20px; letter-spacing: -.3px; -webkit-line-clamp: 1; }
+      .glass.mini .ar { font-size: 16px; margin-top: 3px; }
+      .glass.mini .ctl { flex: 0 0 auto; gap: 0; }
+      .glass.mini .vol { gap: 0; }
+      .glass.mini .bg { -webkit-mask-image: none; mask-image: none; }
+      /* content crossfades while the card morphs (the glass itself scales via FLIP) */
+      .glass.morph > :not(.bg) { opacity: 0; transition: none; }
+      .glass.unmorph > :not(.bg) { transition: opacity .32s var(--ease-out) .08s; }
     </style>
     <div class="glass"><div class="bg"></div>
       <div class="cap muted"><ha-icon icon="mdi:spotify"></ha-icon><span class="hl"></span><span class="on"></span></div>
@@ -1187,11 +1252,27 @@ class PanelMediaCard extends PanelBase {
     this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () =>
       ({ play: () => this._svc("media_play_pause"), prev: () => this._prev(), next: () => this._svc("media_next_track") })[b.dataset.a]()));
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
+    Stage.media = this; Stage.mode = null; Stage.orig = null; // a rebuilt dashboard has a new grid element
     this._vol = 0;
     const showVol = (v) => { this._vol = v; $(".vf").style.transform = `scaleX(${v / 100})`; };
     this._showVol = showVol;
     bindSlider($(".vs"), { axis: "x", get: () => this._vol, onInput: (v) => { this._vdrag = true; showVol(v); },
       onCommit: (v, final) => { if (final) { this._vdrag = false; this._vlock = Date.now() + 2500; } this._hass.callService("media_player", "volume_set", { entity_id: this._config.entity, volume_level: v / 100 }); }, throttle: 400 });
+  }
+  flipEl() { return this._root?.querySelector(".glass"); }
+  setMini(on) { this._root?.querySelector(".glass")?.classList.toggle("mini", on); }
+  morph() {
+    const g = this.flipEl(); if (!g) return;
+    g.classList.remove("unmorph"); g.classList.add("morph"); g.getBoundingClientRect();
+    clearTimeout(this._mt); this._mt = setTimeout(() => { g.classList.add("unmorph"); g.classList.remove("morph"); this._mt = setTimeout(() => g.classList.remove("unmorph"), 500); }, 140);
+  }
+  // full while playing (or paused for less than `collapse_after` s); mini when idle/off/no device or paused for long
+  _mode() {
+    if (this._config.mini === false) return "full";
+    const st = this._st; if (!st) return "mini";
+    if (st.state === "playing") return "full";
+    if (st.state === "paused" && st.attributes.source) return Date.now() - new Date(st.last_changed).getTime() < (this._config.collapse_after ?? 600) * 1000 ? "full" : "mini";
+    return "mini";
   }
   _pos(a) {
     if (a.media_position == null) return null;
@@ -1201,7 +1282,9 @@ class PanelMediaCard extends PanelBase {
   }
   _fmt(s) { if (s == null) return "–:––"; s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
   _progress() {
-    if (!this._built || !this._st) return;
+    if (!this._built) return;
+    Stage.set(this._mode(), this._config);
+    if (!this._st) return;
     const a = this._st.attributes, p = this._pos(a), d = a.media_duration, $ = (s) => this._root.querySelector(s);
     $(".pf").style.transform = `scaleX(${d && p != null ? clamp(p / d, 0, 1) : 0})`;
     const c = this._fmt(p), du = d ? `-${this._fmt(d - (p || 0))}` : "–:––";
@@ -1275,7 +1358,7 @@ const Ambient = {
         :host(.on) .face { transform: none; }
         :host(.leaving) .face { transform: scale(1.08); }
         @keyframes fdrift { 0%{translate:0 0} 50%{translate:2vw -3vh} 100%{translate:-1vw -1vh} }
-        .time { font-size: 290px; font-weight: 200; letter-spacing: -14px; line-height: .84; margin-left: -12px; }
+        .time { font-size: 290px; font-weight: 250; letter-spacing: -14px; line-height: .84; margin-left: -12px; }
         .date { font-size: 30px; font-weight: 600; letter-spacing: -.4px; margin-bottom: 14px; opacity:.92; } /* date above the time, as on the main page and the Lock Screen */
         .wx { display:flex; align-items:center; gap: 12px; font-size: 26px; font-weight: 500; margin-top: 18px; opacity:.85; }
         .wx ha-icon { --mdc-icon-size: 34px; }
@@ -1286,6 +1369,14 @@ const Ambient = {
         :host(.dim) .face, :host(.dim) .np { opacity:.42; }
         :host(.dim) .b { opacity:.45; }
         :host(.still) .b { animation-play-state: paused; }   /* Low Power: no continuous animation */
+        /* Night (Dim at Night, dim_from–dim_until): StandBy-style deep-red monochrome. Colour fields off (black, nothing animating
+           behind the face); the face keeps its slow drift + the page pixel shift, so it stays burn-in safe. */
+        :host(.red) .flow { background:#000; }
+        :host(.red) .b, :host(.red) .vign { display:none; }
+        :host(.red) .face, :host(.red) .np { color: #ff3324; opacity: .58; }
+        :host(.red) .np img { display:none; }
+        :host(.red) .ab .bat { --bf: currentColor; }
+        :host(.red) .ab .bat svg { fill: currentColor; stroke: #000; }
         .date { display:flex; align-items:center; gap: 22px; }
         .ab { display:none; align-items:center; gap: 9px; font-size: 24px; font-weight: 600; opacity:.85; }
         .ab.on { display:flex; }
@@ -1330,7 +1421,9 @@ const Ambient = {
     this.root.querySelectorAll(".b").forEach((b, i) => b.style.setProperty("--c", cols[i]));
     const H = now.getHours();
     const b = Battery.s;
-    this.el.classList.toggle("dim", (!!Prefs.get("nightDim") && Veil.night()) || !!b.low);
+    const red = !!Prefs.get("nightDim") && Veil.night();
+    this.el.classList.toggle("red", red);
+    this.el.classList.toggle("dim", red || !!b.low);
     this.el.classList.toggle("still", !!b.low);
     const ab = $(".ab"); ab.classList.toggle("on", b.ok && !b.power);
     if (b.ok) { $(".ab .pc").textContent = `${b.level}%`; paintBatt($(".ab .bat"), b); }

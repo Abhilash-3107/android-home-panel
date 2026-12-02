@@ -10,6 +10,9 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 - **Each topic lives in one place** (HIG Layout: group related items). All weather is in the weather widget (location, temperature, condition, H/L, hourly, next 4 days; today's range is in the header, so the list starts tomorrow).
   Tapping the widget opens the **Weather sheet** (24 h, every day the source gives, humidity, wind, UV and pressure), as a widget opens its app (HIG Widgets, Charting data).
   Everything else is progressive disclosure, as on HomeView ("shows more information as you move closer") and in the Home app (category → accessory → control).
+- **The main page has two layouts (v4.1).** While music plays, Now Playing is the big card. When nothing plays (idle, off, no device, or paused > 10 min), it collapses to a **mini player** (art, title, play, Play On) and the **lamp tiles take the freed height**, becoming tall tiles with a 64 px icon, 24 px name and a thicker brightness bar.
+  It expands again as soon as playback starts. The left column (date, clock, weather) never moves. The morph is a FLIP on transform/opacity with `--spring-sheet`; the card content crossfades (HIG Widgets: avoid sparse layouts; HomeView Home Modular).
+- **No dead ends:** the "More" page is not linked from the UI (v4.1). It returns as a sheet only when it has real content.
 - **Scenes live in the Lights sheet**, opened from the "Lights ›" section header, the same way Home's *Lights* category view does it. A scene shows as "on" when every accessory matches its target state, which is how Home highlights scenes.
 - **Per-accessory controls** (brightness, white temperature, colour) open by long-pressing a lamp tile, or from a row in the Lights sheet. This is Home's long-press control.
 - **Appearance is automatic** (it follows the sun). HIG Dark Mode says to *avoid offering an app-specific appearance setting*, so the only override sits in **Settings**, opened from a quiet ⋯ button beside the date or by long-pressing the clock. It is never a main-page control.
@@ -55,7 +58,7 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 
 ## 5. Layout and typography
 - The grid uses 24 px outer margins and 18 px gutters. Touch targets are ≥ 44 pt × 1.25 for arm's length, so **≥ 56 px** for the main controls and ≥ 44 px for secondary ones.
-- **Typography uses Inter (local), weight for hierarchy:** the clock is 200 weight at 190 px, card titles 13 px semibold uppercase in secondary colour (Apple Weather style), primary values 17–24 px semibold, and tabular numbers everywhere.
+- **Typography uses Inter (local), weight for hierarchy:** the clock is **250** weight (v4.1; it was 200, too thin across a room — HIG: avoid light weights) at 228 px on the main page and 290 px on the idle face, card titles 13 px semibold uppercase in secondary colour (Apple Weather style), primary values 17–24 px semibold, and tabular numbers everywhere.
   Thin weights are only used at display sizes (HIG Typography).
 - **Colour is restrained:** colour appears only where it carries meaning, such as the lamp's actual colour on its icon, weather glyphs, Spotify green, and the switch's system green.
 - **Contrast is measured, not assumed:** every text ≥ 4.5:1 in **both** appearances (≥ 3:1 at ≥ 24 px or bold 19 px+), measured from a real-tablet screenshot (pixel median vs text colour). The v4 numbers are in docs/HIG-AUDIT.md §2.
@@ -69,7 +72,8 @@ These are the rules the wall panel (1280×800 landscape, about 1 m viewing dista
 ## 6. Ambient and burn-in
 - **Pixel shift** is a discrete ±3 px move of the whole page every 3 min with a smooth spring. It is not a continuous animation, which would re-rasterise the glass every frame.
 - **Idle face:** date above the time (same order as the main page and the Lock Screen). After N s (set in Settings: 1/2/5 min or off) the "Flow" face shows, a full-screen clock over slow colour fields with no glass on top. Tap to wake.
-- **Night dim** (Settings, default on, 23:00–06:00) puts a 30 % black veil over the page and lowers the Flow face to 42 %.
+- **Night idle face** (Settings → Dim at Night, default on, `dim_from`–`dim_until` = 23:00–06:00): StandBy-style **deep-red monochrome**. The clock, date, weather and battery are #ff3324 at 58 %, there's no album art, and the colour fields are off (black, nothing animating behind the face).
+  It stays burn-in safe through the face's slow drift and the page pixel shift. The daytime face is unchanged (HIG Widgets: StandBy/HomeView Night Mode renders in red).
 
 ## 7. Battery (Phase 4d)
 - **Show battery only when it matters:** "NN% + glyph" beside the date (and on the idle face) only while on battery. Never shown on power, so there's no nagging at the 80 % "Protect battery" cap. Glyph colours as iOS: white, **yellow in Low Power**, green + bolt when connected.
