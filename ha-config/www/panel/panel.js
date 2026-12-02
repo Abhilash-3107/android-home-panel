@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.14.3";
+const PANEL_VERSION = "4.15.2";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1978,8 +1978,47 @@ class PanelMediaCard extends PanelBase {
     const svc = k === "shuffle" ? ["shuffle_set", { shuffle: v }] : ["repeat_set", { repeat: v }];
     this._svc(svc[0], svc[1], () => { delete this._mo[k]; this._update(); this._flash("Spotify couldn’t do that right now"); });
   }
+  /* v4.15 flip: turn to edge-on (ease-in), swap the layout at 90°, turn back (slight overshoot). Only one layout exists at a time;
+     a tap mid-turn is queued and flips back right after. Reduce Motion = crossfade. The back returns to the front after 45 s untouched. */
+  _turn(to) {
+    const g = this.flipEl(); to = to ?? !this._flipped;
+    if (this._turning) { this._turnQ = true; return; }
+    if (to === !!this._flipped) return;
+    g.classList.remove("squeeze");
+    const swap = () => { this._flipped = to; g.classList.toggle("flipped", to); this._likeId = undefined; this._upKey = null; this._update(); this._flipIdle(); };
+    const done = () => { this._turning = false; if (this._turnQ) { this._turnQ = false; this._turn(); } };
+    this._turning = true;
+    if (REDUCED) {
+      g.style.transition = "opacity .16s ease"; g.style.opacity = "0";
+      setTimeout(() => { swap(); g.style.opacity = ""; setTimeout(() => { g.style.transition = ""; done(); }, 180); }, 160);
+      return;
+    }
+    const d = to ? 1 : -1;
+    g.classList.add("turning");
+    g.style.transition = "transform .16s cubic-bezier(.5,0,1,1)"; g.style.transform = `perspective(1600px) rotateY(${90 * d}deg)`;
+    setTimeout(() => {
+      swap();
+      g.style.transition = "none"; g.style.transform = `perspective(1600px) rotateY(${-90 * d}deg)`; g.getBoundingClientRect();
+      g.style.transition = "transform .34s cubic-bezier(.2,.9,.3,1.12)"; g.style.transform = "perspective(1600px) rotateY(0deg)";
+      setTimeout(() => { g.style.transition = ""; g.style.transform = ""; g.classList.remove("turning"); done(); }, 360);
+    }, 165);
+  }
+  _flipIdle() { clearTimeout(this._fbT); if (this._flipped) this._fbT = setTimeout(() => this._turn(false), 45000); }
+  _upNext(a, active) { // the back's Up Next: the first 3 of Spotify's real queue, reloaded when the track changes
+    const w = this._root.querySelector(".upn"); if (!w) return;
+    const key = this._flipped && active && SPX.has("queue") ? a.media_content_id || "" : null;
+    if (key === this._upKey) return; this._upKey = key;
+    if (key == null) { w.classList.remove("has"); return; }
+    SPX.ask("queue").then((r) => {
+      if (this._upKey !== key) return;
+      const items = (r.queue || []).slice(0, 4);
+      w.querySelector(".ul").innerHTML = items.map((it) => `<div class="ur"><span class="th">${it.thumb ? `<img src="${esc(it.thumb)}" alt="" referrerpolicy="no-referrer" decoding="async">` : ""}</span>
+        <span class="tx"><b>${esc(it.title)}</b><span class="muted">${esc(it.artist || "")}</span></span></div>`).join("");
+      w.classList.toggle("has", items.length > 0);
+    }).catch((e) => { console.warn("panel: card up next", e); if (this._upKey === key) this._upKey = null; });
+  }
   _paintModes(active) {
-    if (!this._full) return;
+    if (!this._full && !this._flipped) return;
     const $ = (s) => this._root.querySelector(s), sh = this._modeVal("shuffle"), rp = this._modeVal("repeat"), bs = $("[data-a=shuffle]"), br = $("[data-a=repeat]");
     bs.classList.toggle("act", sh); bs.setAttribute("aria-pressed", String(sh)); bs.classList.toggle("off", !(active && feat(this._st, MPF.SHUFFLE_SET)));
     br.classList.toggle("act", rp !== "off"); br.classList.toggle("off", !(active && feat(this._st, MPF.REPEAT_SET)));
@@ -1995,7 +2034,7 @@ class PanelMediaCard extends PanelBase {
   }
   /* v4.11 Like (Liked Songs): status from panel_spotify.library_status per song (cached); saving needs user-library-modify, which HA's Spotify link doesn't grant until re-linked */
   _likeSync(a, active) {
-    const id = this._full && active && SPX.has("library_status") && /^spotify:(track|episode):/.test(a.media_content_id || "") ? a.media_content_id : null;
+    const id = (this._full || this._flipped) && active && SPX.has("library_status") && /^spotify:(track|episode):/.test(a.media_content_id || "") ? a.media_content_id : null;
     if (id === this._likeId) return;
     this._likeId = id; this._liked = id && SPX.liked.has(id) ? SPX.liked.get(id) : null; this._paintLike();
     if (!id || this._liked != null) return;
@@ -2060,19 +2099,43 @@ class PanelMediaCard extends PanelBase {
          (press feedback) and the full player zooms out of it. Full (inside the Now Playing sheet): everything. */
       .glass.cmp { transition: transform var(--dur-snappy) var(--spring-snappy); -webkit-tap-highlight-color: transparent; }
       .glass.cmp.squeeze { transform: scale(.96); }
-      .glass.cmp .vol, .glass.cmp .sm, .glass.cmp .cb { display:none; }
-      .glass.cmp .prog { pointer-events:none; margin-top: 16px; }
+      .glass.cmp:not(.flipped) .vol, .glass.cmp:not(.flipped) .sm, .glass.cmp:not(.flipped) .cb { display:none; }
+      .glass.cmp:not(.flipped) .prog { pointer-events:none; }
+      .glass.cmp .prog { margin-top: 16px; }
       /* v4.14 compact: the art (272, the pre-v4.13 size) centred, the song under it on one line each (Lock Screen / Music on iPhone) */
       .glass.cmp .top { flex-direction:column; align-items:center; gap: 14px; margin-top: 14px; }
       .glass.cmp .meta { flex:none; align-self:stretch; text-align:center; margin-bottom: 0; }
       .glass.cmp .t { font-size: 22px; -webkit-line-clamp: 1; word-break: break-all; }
       .glass.cmp .ar { font-size: 17px; margin-top: 3px; }
       .glass.cmp .al { display:none; }
+      /* v4.15 the back of the card (tap flips it): small art + song in a row, seek, shuffle/repeat, volume with Library and Play On, Up Next (3).
+         Same elements as the front, re-laid-out at the flip's midpoint, so there is never a second copy to keep in sync. */
+      .glass.cmp.flipped .top { flex-direction:row; align-items:center; gap: 14px; }
+      .glass.cmp.flipped .art { width: 64px; height: 64px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+      .glass.cmp.flipped .art.paused { transform:none; }
+      .glass.cmp.flipped .art ha-icon { width: 28px; height: 28px; --mdc-icon-size: 28px; }
+      .glass.cmp.flipped .meta { flex:1; align-self:center; text-align:left; }
+      .glass.cmp.flipped .t { font-size: 19px; }
+      .glass.cmp.flipped .ar { font-size: 15px; margin-top: 2px; }
+      .glass.cmp.flipped .cap .on { display:none; }
+      .glass.cmp.flipped .ctl { flex:none; display:grid; grid-template-columns: var(--btn-s) minmax(0, 1fr) var(--btn-s); align-items:center; margin-top: 10px; }
+      .glass.cmp.flipped .vol { margin-top: 10px; }
+      .upn { display:none; }
+      .glass.cmp.flipped .upn.has { display:block; margin-top: 16px; min-height:0; overflow:hidden; }
+      .upn .uh { font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; margin-bottom: 4px; }
+      .upn .ur { display:flex; align-items:center; gap: 12px; height: 50px; }
+      .upn .ur .th { width: 40px; height: 40px; border-radius: 6px; flex-shrink:0; overflow:hidden; background: var(--card-fill-2, rgba(255,255,255,.12)); }
+      .upn .ur .th img { width:100%; height:100%; object-fit:cover; display:block; }
+      .upn .ur .tx { flex:1; min-width:0; }
+      .upn .ur b, .upn .ur span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .upn .ur b { font-size: 15px; font-weight: 600; } .upn .ur span { font-size: 13px; font-weight: 500; }
+      /* while turning: no backdrop blur (Chromium drops or flickers backdrop-filter under 3D transforms); the opaque fill + tint stand in for ~0.5 s */
+      .glass.turning { backdrop-filter:none; -webkit-backdrop-filter:none; background: var(--glass-solid, #24243a); will-change: transform; }
       .glass.full .cap .on, .glass.full .lst, .glass.full .route { display:none; }
       .glass.full .art { width: 300px; height: 300px; }
       .glass.full .ctl { display:grid; grid-template-columns: var(--btn-s) minmax(0, 1fr) var(--btn-s); align-items:center; }
       /* v4.14.2: pinned columns, so hiding shuffle/repeat on the resting face can't slide the trio / Resume into the 44 px shuffle slot */
-      .glass.full .ctl > [data-a=shuffle] { grid-column: 1; } .glass.full .ctl .mid { grid-column: 2; } .glass.full .ctl > [data-a=repeat] { grid-column: 3; }
+      .ctl > [data-a=shuffle] { grid-column: 1; } .ctl .mid { grid-column: 2; } .ctl > [data-a=repeat] { grid-column: 3; }
       .glass.rest .slp { visibility:hidden; } /* no sleep timer with nothing playing */
       .glass.full.rest .vol { display:none; } /* resting face in the player: Resume centred in the free space, no empty volume row */
       .glass.full .vol { padding-bottom: 4px; }
@@ -2148,6 +2211,7 @@ class PanelMediaCard extends PanelBase {
       <div class="vol"><ha-icon icon="mdi:volume-low"></ha-icon><div class="sld thin" role="slider" aria-label="Volume"><div class="tr"><div class="fl"></div></div></div><ha-icon icon="mdi:volume-high"></ha-icon>
         <button class="rb lst press" aria-label="Spotify library"><ha-icon icon="mdi:playlist-music"></ha-icon></button>
         <button class="rb route press" aria-label="Play on"><ha-icon icon="mdi:speaker-wireless"></ha-icon></button></div>
+      <div class="upn"><div class="uh muted">Up Next</div><div class="ul"></div></div>
     </div>`;
     const $ = (s) => this._root.querySelector(s);
     this._root.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () =>
@@ -2156,18 +2220,18 @@ class PanelMediaCard extends PanelBase {
     const full = (this._full = this._config.mode === "full"), g = $(".glass");
     g.classList.add(full ? "full" : "cmp");
     $(".lk").addEventListener("click", () => this._like());
-    $(".slp").addEventListener("click", () => { haptic(); Sheet.push({ type: "sleep", entity: this._config.entity }); });
+    $(".slp").addEventListener("click", () => { haptic(); const pg = { type: "sleep", entity: this._config.entity }; Sheet.isOpen ? Sheet.push(pg) : Sheet.open(pg, $(".slp").getBoundingClientRect()); });
     if (!full) { // compact: tap anywhere but a button = squeeze, then the full player zooms out of the card
       let down = null;
       const cancel = () => { down = null; g.classList.remove("squeeze"); };
-      g.addEventListener("pointerdown", (e) => { if (e.button > 0 || e.target.closest("button")) return; down = { x: e.clientX, y: e.clientY }; g.classList.add("squeeze"); });
+      g.addEventListener("pointerdown", (e) => { this._flipIdle(); if (e.button > 0 || e.target.closest("button, .sld")) return; down = { x: e.clientX, y: e.clientY }; if (!this._turning) g.classList.add("squeeze"); });
       g.addEventListener("pointermove", (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) cancel(); });
       g.addEventListener("pointercancel", cancel); g.addEventListener("pointerleave", cancel);
       // v4.14.1: open on "click", not pointerup. Opening at pointerup put the sheet under the finger before the click fired,
       // so the click landed on the sheet (a Recent row) and played it.
       let armed = false;
       g.addEventListener("pointerup", () => { armed = !!down; cancel(); });
-      g.addEventListener("click", (e) => { if (!armed || e.target.closest("button")) return; armed = false; haptic(); Sheet.open({ type: "nowplaying", entity: this._config.entity }, g.getBoundingClientRect()); });
+      g.addEventListener("click", (e) => { if (!armed || e.target.closest("button, .sld")) return; armed = false; haptic(); this._turn(); }); // v4.15: flip (v4.13-4.14 opened the Now Playing sheet)
     }
     $(".route").addEventListener("click", () => { haptic(); Sheet.open({ type: "devices", entity: this._config.entity }, $(".route").getBoundingClientRect()); });
     const lib = (r) => Sheet.open({ type: "spotify", entity: this._config.entity }, r);
@@ -2297,7 +2361,7 @@ class PanelMediaCard extends PanelBase {
     $(".play ha-icon").setAttribute("icon", playing ? "mdi:pause" : "mdi:play");
     $(".art").classList.toggle("paused", !playing);
     for (const b of this._root.querySelectorAll("[data-a=prev],[data-a=next]")) b.classList.toggle("off", !active);
-    this._paintModes(active); this._likeSync(a, active);
+    this._paintModes(active); this._likeSync(a, active); this._upNext(a, active);
     $(".route").classList.toggle("cta", !active && !rest);
     const art = active ? a.entity_picture : rest ? L.art || null : null;
     if (art !== this._art) {
