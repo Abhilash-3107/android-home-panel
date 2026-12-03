@@ -1,4 +1,4 @@
-"""Panel Spotify helpers (tablet-panel v4.18.1).
+"""Panel Spotify helpers (android-home-panel v4.18.1).
 
 Services (all use the Spotify integration's own client and OAuth session; no credentials here):
 - play_in_album {track}: plays the track inside its album (Spotify "offset"), so Next continues with the album

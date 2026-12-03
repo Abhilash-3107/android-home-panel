@@ -1,4 +1,4 @@
-# Spotify sleep timer (tablet-panel v4.11.0). Set from the panel (⋯ → Sleep Timer, or the Spotify sheet).
+# Spotify sleep timer (android-home-panel v4.11.0). Set from the panel (⋯ → Sleep Timer, or the Spotify sheet).
 # script.panel_sleep_set {minutes}: 0 = off, -1 = end of the current track, N = N minutes.
 # N minutes: the music fades out over 30 s, pauses, and the volume goes back to where it was.
 # End of track: pauses ~2 s before the track ends (no fade); a skip re-aims it at the new track.

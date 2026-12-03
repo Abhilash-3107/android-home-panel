@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# /data/adb/ha/power-key.sh — power (side) key watcher. Source: ~/Projects/tablet-panel/device/power-key.sh
+# /data/adb/ha/power-key.sh — power (side) key watcher. Source: ~/Projects/android-home-panel/device/power-key.sh
 # Started by /data/adb/service.d/power-key.sh (Magisk). Reads the raw key with getevent.
 #
 # Two modes, picked at start from the key map Android actually uses:

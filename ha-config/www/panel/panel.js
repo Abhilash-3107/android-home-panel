@@ -1,5 +1,5 @@
 /*
- * Home panel frontend module v3 — Apple-grade wall panel (loaded via frontend.extra_module_url). Rules: ~/Projects/tablet-panel/DESIGN.md
+ * Home panel frontend module v3 — Apple-grade wall panel (loaded via frontend.extra_module_url). Rules: ~/Projects/android-home-panel/DESIGN.md
  *
  *  custom:panel-hero-card      date + clock (rolling digits) on the wallpaper; ⋯ / long-press clock = Settings sheet
  *  custom:panel-forecast-card  weather widget: now (location, temp, glyph, AQI slot) + Today and the next 2 days with a "now" dot; tap = Weather sheet (hourly, 10 days)

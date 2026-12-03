@@ -1,7 +1,7 @@
 # Weather card, clock space, AQI placeholder, now-dot, content-sized sheets (research only)
 
 Status: implemented in v4.4.0 (owner decisions: Today + next 2, no hourly on the card, Option A centred clock, content-sized sheets; see LOG.md Phase 7). Below is the original research, written against v4.3.1.
-Evidence: real-tablet screenshot taken 2026-12-02 14:10 (`<scratchpad>/now.png`), repo screenshots in `screens/`, and measurements from a local harness that loads the real `panel.js` + Inter in desktop Chrome with a mocked `hass` (`.../scratchpad/h/index.html`, `run.sh`; renders under `.../scratchpad/h/*.png`). The harness uses the same font and CSS, so layout numbers match the tablet to about 1 px; the tablet stays the truth for contrast and frame rate.
+Evidence: real-tablet screenshot taken 2026-12-02 14:10 (scratch file `now.png`, not kept), repo screenshots in `screens/`, and measurements from a local harness that loads the real `panel.js` + Inter in desktop Chrome with a mocked `hass` (scratch `index.html` + `run.sh`, renders not kept). The harness uses the same font and CSS, so layout numbers match the tablet to about 1 px; the tablet stays the truth for contrast and frame rate.
 Line numbers refer to `ha-config/www/panel/panel.js` as of v4.3.1.
 
 ## Summary of decisions

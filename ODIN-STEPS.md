@@ -11,7 +11,7 @@ Copy this whole `odin-package` folder to the Windows PC (USB stick, ~7 GB).
    (Settings → About tablet → Software information → tap Build number 7×).
 6. Check that **Developer options → OEM unlocking** shows *"Bootloader is already unlocked"* (greyed, ON).
    **Do not flash anything until this is confirmed.** (It protects against the KnoxGuard / "Only official released binaries" lock.)
-   Claude will re-disable the Samsung updater over adb at this point.
+   Re-disable the Samsung updater over adb at this point.
 
 ## Part B: Flash Magisk (Windows PC)
 Needs: Samsung USB driver for Windows + Odin3 v3.14.4 or newer.
@@ -24,7 +24,7 @@ Needs: Samsung USB driver for Windows + Odin3 v3.14.4 or newer.
    - Options tab: **Auto Reboot ON**, **Re-Partition OFF**, nothing else checked.
 4. Press **Start**, then wait for **PASS!**
 5. The tablet reboots. If it lands in recovery asking for a factory reset, do **Wipe data/factory reset**, then **Reboot system now**.
-6. Set up again and plug back into the Mac. Claude installs/opens the Magisk app, which finishes setup (one more reboot).
+6. Set up again and plug back into the Mac. Install and open the Magisk app, which finishes setup (one more reboot).
 
 ## If anything goes wrong: restore stock
 Download mode → Odin with files from `stock-fallback/`:
