@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.6";
+const PANEL_VERSION = "4.20.7";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2405,6 +2405,12 @@ class PanelMediaCard extends PanelBase {
       .glass.cmp.rest .prog { display:none; }
       .glass.cmp.rest:not(.flipped) .top { margin-top: auto; }
       .glass.cmp.rest:not(.flipped) .ctl { flex:none; margin: 32px 0 auto; }
+      /* v4.20.7 playing front: the spare height used to go only to the transport row (.ctl flex:1, centred), so the art sat 14 px under the caption
+         and the trio floated in a ~120 px band with the biggest gap at the bottom. Now the block is fixed rhythm (art 16 title, 18 progress, 22 trio)
+         and the spare height is split above the art and below the trio (auto margins), so the art comes down and the trio stops floating. */
+      .glass.cmp:not(.flipped):not(.rest) .top { margin-top: auto; padding-top: 16px; gap: 16px; }
+      .glass.cmp:not(.flipped):not(.rest) .prog { margin-top: 18px; }
+      .glass.cmp:not(.flipped):not(.rest) .ctl { flex:none; margin: 22px 0 auto; }
       .glass.cmp.flipped.rest .top { display:none; }
       .glass.rest .meta { opacity:.75; }
       .glass.rest .vol > ha-icon, .glass.rest .vol .sld { visibility:hidden; }
