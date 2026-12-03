@@ -102,6 +102,16 @@ per-page audit in [`docs/HIG-AUDIT.md`](docs/HIG-AUDIT.md).
 
 ## Working on it
 
+Device identifiers (the tablet's Wi-Fi MAC, USB serial, reserved IP and LAN subnet) live in a
+gitignored `.panel.env` at the repo root that `tools/panel-ip` and `tools/adb-target` read:
+
+```sh
+PANEL_MAC=aa:bb:cc:dd:ee:ff
+PANEL_RESERVED_IP=192.168.1.50
+PANEL_USB_SERIAL=XXXXXXXXXXX
+PANEL_SUBNET=192.168.1
+```
+
 ```sh
 export ANDROID_SERIAL=$(tools/adb-target)   # USB if attached, else wireless adb (finds the IP by MAC)
 tools/deploy-config restart                 # validate config, back it up on the tablet, deploy, relaunch the kiosk

@@ -4,3 +4,5 @@ dl/
 
 # local Claude Code skills (personal setup notes, not published)
 .claude/
+.panel.env
+screens/
