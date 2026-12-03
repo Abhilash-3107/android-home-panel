@@ -2,10 +2,11 @@
 # Prints the panel tablet's current Wi-Fi IP, even if DHCP moved it off the reserved address.
 # Order: $PANEL_IP → cached last-known IP → USB adb (reads wlan0) → reserved IP → LAN scan by MAC.
 # The answer is cached in .panel_ip (gitignored). Exit 1 if the tablet can't be found.
-MAC=xx:xx:xx:xx:xx:xx
-RESERVED=192.168.1.112
-USB=<usb-serial>
-SUBNET=192.168.68
+[ -f "$(dirname "$0")/../.panel.env" ] && . "$(dirname "$0")/../.panel.env"   # device ids, gitignored (see README)
+MAC=${PANEL_MAC:?set PANEL_MAC in .panel.env}
+RESERVED=$PANEL_RESERVED_IP
+USB=$PANEL_USB_SERIAL
+SUBNET=${PANEL_SUBNET:?set PANEL_SUBNET in .panel.env}
 CACHE="$(dirname "$0")/../.panel_ip"
 
 [ -n "$PANEL_IP" ] && { echo "$PANEL_IP"; exit 0; }
