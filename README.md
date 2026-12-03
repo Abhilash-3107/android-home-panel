@@ -131,3 +131,8 @@ sidebar back.
 - Lovelace add-ons: layout-card, card-mod, kiosk-mode, Mushroom
 - [Inter](https://rsms.me/inter/) typeface (SIL Open Font License, `ha-config/www/panel/LICENSE-Inter.txt`)
 - Design guidance: Apple Human Interface Guidelines, WWDC23 *Animate with springs*
+
+## Licence
+
+[MIT](LICENSE). The bundled Inter font keeps its own SIL Open Font License
+(`ha-config/www/panel/LICENSE-Inter.txt`).
