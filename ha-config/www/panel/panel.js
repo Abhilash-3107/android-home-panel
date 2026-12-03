@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.4";
+const PANEL_VERSION = "4.20.5";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1914,14 +1914,15 @@ class PanelForecastCard extends PanelBase {
       <div class="days">${'<div class="d"><div class="sk" style="height:16px;grid-column:1/-1"></div></div>'.repeat(nd)}</div>
       <div class="wb"><div class="wbh"><span class="wl"></span><span class="wn muted"></span></div><div class="wsc"></div></div></div>`;
     const w = this._config.weather, g = this._root.querySelector(".glass");
-    // v4.18 tap = flip (the Weather sheet moved onto the card's back). Taps and swipes inside the back's scroller never flip it.
+    // v4.18 tap = flip (the Weather sheet moved onto the card's back). v4.20.5: a plain tap anywhere flips, the back's scroller included (nothing
+    // there is tappable); a scroll or a swipe on the hourly strip never does (a 12 px move, or the browser taking the gesture = pointercancel).
     let down = null, armed = false;
     const cancel = () => { down = null; g.classList.remove("squeeze"); };
-    g.addEventListener("pointerdown", (e) => { this._idle(); if (e.button > 0 || e.target.closest(".wsc")) return; down = { x: e.clientX, y: e.clientY }; if (!this._turning) g.classList.add("squeeze"); });
+    g.addEventListener("pointerdown", (e) => { this._idle(); if (e.button > 0) return; down = { x: e.clientX, y: e.clientY }; if (!this._turning && !e.target.closest(".wsc")) g.classList.add("squeeze"); }); // no squeeze where a scroll may start
     g.addEventListener("pointermove", (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) cancel(); });
     g.addEventListener("pointercancel", cancel); g.addEventListener("pointerleave", cancel);
     g.addEventListener("pointerup", () => { armed = !!down; cancel(); });
-    g.addEventListener("click", (e) => { if (!armed || e.target.closest(".wsc")) return; armed = false; haptic(); this._turn(); });
+    g.addEventListener("click", () => { if (!armed) return; armed = false; haptic(); this._turn(); });
     g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this._turn(); } });
     // the hourly forecast is prefetched, so the back opens with data
     this._u1 = subscribeForecast(this._hass, w, "hourly", () => {});
