@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.5";
+const PANEL_VERSION = "4.20.6";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1853,13 +1853,19 @@ class PanelForecastCard extends PanelBase {
     g.classList.remove("squeeze"); this._turning = true;
     const swap = () => {
       this._flipped = to; g.classList.toggle("flipped", to); g.setAttribute("aria-label", to ? "Weather summary" : "Weather details");
-      if (to) { // build the Weather page on the back; it subscribes to the forecasts while it exists
-        this._wp = Pages.weather({ weather: this._config.weather, location: this._config.location, hour24: this._config.hour24, aqi: this._config.aqi });
-        const sc = this._root.querySelector(".wsc"); sc.innerHTML = ""; sc.scrollTop = 0; sc.appendChild(this._wp.el); this._wp.sync(this._hass);
-      } else { this._wp?.destroy?.(); this._wp = null; this._root.querySelector(".wsc").innerHTML = ""; }
+      // the Weather page on the back (normally already built by prep); it subscribes to the forecasts while it exists
+      // closing: the back is only hidden here; it is torn down after the landing (v4.20.6: tearing it down at edge-on stalled the turn ~110 ms)
+      if (to) prep();
       this._update(); this._idle();
     };
-    flipCard(g, to, swap, () => { this._turning = false; if (this._turnQ) { this._turnQ = false; this._turn(); } });
+    // v4.20.6: the Weather page is built while the card turns away (prep), so the swap at edge-on is only a class change
+    const prep = () => { if (to && !this._wp && this._turning) { this._wp = Pages.weather({ weather: this._config.weather, location: this._config.location, hour24: this._config.hour24, aqi: this._config.aqi });
+      const sc = this._root.querySelector(".wsc"); sc.innerHTML = ""; sc.scrollTop = 0; sc.appendChild(this._wp.el); this._wp.sync(this._hass); } };
+    flipCard(g, to, swap, () => {
+      this._turning = false;
+      if (!this._flipped && this._wp) { this._wp.destroy?.(); this._wp = null; this._root.querySelector(".wsc").innerHTML = ""; }
+      if (this._turnQ) { this._turnQ = false; this._turn(); }
+    }, prep);
   }
   _build() {
     const nd = this._config.days || 3, aq = !!this._config.aqi;
@@ -2010,24 +2016,33 @@ class PanelLightsCard extends PanelBase {
 /* ---------- now playing ----------
    v4.6: art 272 px, album line, background tinted from the art (npTint), seekable progress bar (drag only), shared slider anatomy,
    a list button next to the route button opens the Spotify sheet. */
-/* v4.18 card flip, shared by Now Playing and the weather card: turn to edge-on (ease-in), swap() at 90°, turn back (slight overshoot).
-   .turning drops the backdrop blur for the turn (Chromium drops or flickers backdrop-filter under 3D transforms). Reduce Motion = crossfade. */
-const TURN_CSS = `.glass.turning { backdrop-filter:none; -webkit-backdrop-filter:none; background: var(--glass-solid, #24243a); will-change: transform; }`;
-function flipCard(g, to, swap, done) {
+/* v4.18 card flip, shared by Now Playing and the weather card: turn to edge-on (ease-in), swap() at 90°, turn back (slight overshoot). Reduce Motion = crossfade.
+   Chromium drops or flickers backdrop-filter under 3D transforms, so the turn runs on the opaque --glass-solid. v4.20.6: no snaps. The fill fades to solid while
+   the card turns away (the blur is still under it), the blur goes off only at edge-on (invisible), comes back under the still-opaque fill as the card
+   settles, and the fill fades back to glass over the landing (it used to snap to solid on the tap and snap back ~150 ms after landing).
+   prep() (optional) runs after the turn's first frame: heavy work done there (building the back) runs while the compositor turns the card, not at edge-on. */
+const TURN_CSS = `.glass.turning { background: var(--glass-solid, #24243a); will-change: transform; }
+  .glass.noblur { backdrop-filter:none; -webkit-backdrop-filter:none; }`;
+function flipCard(g, to, swap, done, prep) {
   if (REDUCED) {
     g.style.transition = "opacity .16s ease"; g.style.opacity = "0";
-    setTimeout(() => { swap(); g.style.opacity = ""; setTimeout(() => { g.style.transition = ""; done(); }, 180); }, 160);
+    setTimeout(() => { prep?.(); swap(); g.style.opacity = ""; setTimeout(() => { g.style.transition = ""; done(); }, 180); }, 160);
     return;
   }
-  const d = to ? 1 : -1;
-  g.classList.add("turning");
-  g.style.transition = "transform .16s cubic-bezier(.5,0,1,1)"; g.style.transform = `perspective(1600px) rotateY(${90 * d}deg)`;
+  const d = to ? 1 : -1, P = "perspective(1600px) rotateY";
+  clearTimeout(g._flipT); g.classList.remove("noblur");
+  g.style.transition = "transform .17s cubic-bezier(.55,0,.9,.6), background-color .15s linear"; g.classList.add("turning"); g.style.transform = `${P}(${90 * d}deg)`;
+  if (prep) requestAnimationFrame(() => setTimeout(prep, 0));
   setTimeout(() => {
-    swap();
-    g.style.transition = "none"; g.style.transform = `perspective(1600px) rotateY(${-90 * d}deg)`; g.getBoundingClientRect();
-    g.style.transition = "transform .34s cubic-bezier(.2,.9,.3,1.12)"; g.style.transform = "perspective(1600px) rotateY(0deg)";
-    setTimeout(() => { g.style.transition = ""; g.style.transform = ""; g.classList.remove("turning"); done(); }, 360);
-  }, 165);
+    g.classList.add("noblur"); swap();
+    g.style.transition = "none"; g.style.transform = `${P}(${-90 * d}deg)`; g.getBoundingClientRect();
+    g.style.transition = "transform .36s cubic-bezier(.2,.9,.3,1.1), background-color .3s cubic-bezier(.3,0,.3,1)"; g.style.transform = `${P}(0deg)`;
+    // ~2/3 through the landing the card is nearly flat: blur back on under the opaque fill, then the fill fades to glass while the card settles
+    g._flipT = setTimeout(() => {
+      g.classList.remove("noblur"); g.classList.remove("turning");
+      g._flipT = setTimeout(() => { g.style.transition = ""; g.style.transform = ""; done(); }, 320);
+    }, 200);
+  }, 172);
 }
 
 class PanelMediaCard extends PanelBase {
