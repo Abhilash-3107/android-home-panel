@@ -11,11 +11,11 @@ No server, no hub, no cloud dashboard: the tablet is the whole system.
 
 | | |
 |---|---|
+| **Idle face.** Most of the day the panel rests as a calm clock over slow colour fields, with music controls. Tap anywhere to wake it to the dashboard. | <img src="docs/media/home_panel_idle.gif" width="480" alt="Idle face"> |
 | **Weather.** Tap the widget and it flips to an hourly strip, a 6-day forecast and air quality. Tap the header to flip it back. | <img src="docs/media/home_panel_weather.gif" width="480" alt="Weather flip"> |
 | **Lights & scenes.** Lamp tiles are sliders: drag to dim, tap to toggle. Scenes live one level deeper and light up when the room matches them. | <img src="docs/media/home_panel_lights_scenes.gif" width="480" alt="Lights and scenes"> |
 | **Lamp controls.** Long-press any lamp for a big brightness pill, white temperature and a colour wheel. | <img src="docs/media/home_panel_lamp_controls.gif" width="480" alt="Lamp controls"> |
 | **Now Playing.** The Spotify card flips to full controls and a swipeable library (Up Next, Recent, Playlists). | <img src="docs/media/home_panel_now_playing.gif" width="480" alt="Now Playing flip and library"> |
-| **Idle face.** After a while (or from the ⋯ menu) the panel becomes a calm clock over slow colour fields, with music controls. Tap to wake. | <img src="docs/media/home_panel_idle.gif" width="480" alt="Idle face"> |
 
 The GIFs were recorded on the tablet itself (`adb shell screenrecord`), so they show the real
 animations at the panel's own size.
