@@ -1,3 +1,6 @@
 dl/
 .ha_token
 .panel_ip
+
+# local Claude Code skills (personal setup notes, not published)
+.claude/
