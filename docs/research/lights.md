@@ -17,7 +17,7 @@ Reading done first: `.claude/skills/panel-apple-design/SKILL.md`, `DESIGN.md`, `
 | Scene definitions | `packages/panel.yaml:12-47` | `script.panel_scene_relax/focus/night/panel_all_off`. **There are no `scene.*` entities** (`scene: !include scenes.yaml` is empty; verified: `GET /api/states` has no `scene.*`). |
 | Tubelight icon | `packages/panel.yaml:9-10` (customize), `dashboards/panel.yaml:68` (`icon: "mdi:lightbulb-fluorescent-tube"`), `DESIGN.md` §5 | Rendered via `<ha-icon>` in tile (`.lamp .ic`), Lights sheet row and detail pill. |
 
-Live tablet screenshot taken (`<scratchpad>/now.png`): playing layout, both lamps on at 45 % (Relax values: 3000 K), bar under the name on each tile.
+Live tablet screenshot taken (scratch file `now.png`, not kept): playing layout, both lamps on at 45 % (Relax values: 3000 K), bar under the name on each tile.
 
 ### Verified entity capabilities (`tools/ha GET /api/states/<entity>`)
 
@@ -381,4 +381,4 @@ Docs to update when built: `DESIGN.md` §1 (drag the tile, scenes active state, 
 - Apple HIG, Color wells and color pickers: https://developer.apple.com/design/human-interface-guidelines/color-wells
 - Apple HIG, Color / Dark Mode / Accessibility (via `docs/HIG-AUDIT.md`)
 - MDI 7.4.47 `lightbulb-fluorescent-tube.svg` (jsDelivr `@mdi/svg@7.4.47`): the 45 deg diagonal path, checked against `meta.json` for horizontal alternatives.
-- Scratch files (not part of the repo): `<scratchpad>/` (`now.png`, `art.png`, `ext.py`, `ext2.py`)
+- Scratch files (not part of the repo): (`now.png`, `art.png`, `ext.py`, `ext2.py`)

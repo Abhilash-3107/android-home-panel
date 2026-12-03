@@ -1,5 +1,5 @@
 #!/bin/bash
-# Deploy ~/Projects/tablet-panel/ha-config/ into the tablet's HA config dir, validate, then restart or reload.
+# Deploy ~/Projects/android-home-panel/ha-config/ into the tablet's HA config dir, validate, then restart or reload.
 # usage: tools/deploy-config [restart|reload|none]   (default: restart)
 set -euo pipefail
 export ANDROID_SERIAL="${ANDROID_SERIAL:-$("$(dirname "$0")/adb-target")}" || exit 1

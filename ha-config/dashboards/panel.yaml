@@ -1,4 +1,4 @@
-# Home panel dashboard v3 (Apple-grade, see ~/Projects/tablet-panel/DESIGN.md). Viewport on the SM-X210 in landscape: 1280 x 800 CSS px.
+# Home panel dashboard v3 (Apple-grade, see ~/Projects/android-home-panel/DESIGN.md). Viewport on the SM-X210 in landscape: 1280 x 800 CSS px.
 # Admin escape hatch: append ?disable_km to the URL to show HA's header/sidebar.
 # Main page: date + clock, weather widget (tap = Weather sheet), Now Playing, lamps. Scenes live in the Lights sheet;
 # appearance/idle settings behind the ⋯ next to the date. v4 (Phase 5, HIG polish): see docs/HIG-AUDIT.md.

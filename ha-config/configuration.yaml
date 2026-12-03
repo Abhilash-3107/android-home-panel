@@ -38,5 +38,5 @@ automation: !include automations.yaml
 script: !include scripts.yaml
 scene: !include scenes.yaml
 
-# tablet-panel: panel_spotify.play_in_album (custom_components/panel_spotify)
+# android-home-panel: panel_spotify.play_in_album (custom_components/panel_spotify)
 panel_spotify:

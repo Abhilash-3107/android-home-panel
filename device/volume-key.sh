@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# /data/adb/ha/volume-key.sh — volume keys -> Spotify volume (v4.10). Source: ~/Projects/tablet-panel/device/volume-key.sh
+# /data/adb/ha/volume-key.sh — volume keys -> Spotify volume (v4.10). Source: ~/Projects/android-home-panel/device/volume-key.sh
 # Started by /data/adb/service.d/volume-key.sh (Magisk). Reads the raw keys with getevent.
 #
 # The Magisk module panel-powerkey (v2) maps scan 114/115 to F10/F11, so Android no longer changes the tablet's

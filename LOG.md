@@ -85,7 +85,7 @@ Screenshot: `screens/p0-devopts.png`
 ### Step 2: Stock firmware (in progress)
 - Source: SamFw, https://samfw.com/firmware/SM-X210/XSG/X210XXU6DYD9 (from Samsung's FUS servers)
 - AP `X210XXU6DYD9`, CSC `X210OJM6DYDA` (OJM / XSG), binary rev 6, 5.31 GB, MD5 `fd9c6d16f12336020666bd1a55544466`
-- Downloading via Chrome. It will go to `~/Projects/tablet-panel/dl/firmware/` (gitignored).
+- Downloading via Chrome. It will go to `~/Projects/android-home-panel/dl/firmware/` (gitignored).
 
 ### Step 3: Magisk
 - Magisk v31.1 from github.com/topjohnwu/Magisk releases, sha256 `89cefac0…26ac6e7` (matches release digest)
@@ -184,7 +184,7 @@ adb shell su -mm -c 'touch /data/adb/ha/disable; pkill -f "[v]env/bin/hass"; /da
 
 ### Onboarding & first integrations (2026-12-02)
 - The user onboarded HA: owner, location Mumbai, Asia/Kolkata, metric, INR. Onboarding added **Met.no** (`weather.home`), Radio Browser, Google Translate TTS and Shopping list.
-- Long-lived token `claude-mac` saved by the user to `~/Projects/tablet-panel/.ha_token` (chmod 600, gitignored). Revoke in HA → Profile → Security.
+- Long-lived token `claude-mac` saved by the user to `~/Projects/android-home-panel/.ha_token` (chmod 600, gitignored). Revoke in HA → Profile → Security.
 - Helpers: `tools/ha` (REST), `tools/chroot-py` (run a Python script in the chroot as homeassistant).
 - WiZ: LAN broadcast found 1 bulb, **192.168.1.114** (mac <bulb-mac>, Tunable White 3000–6500 K, no colour).
   Added through the config flow, giving `light.wiz_tunable_white_bc598e`.
@@ -786,3 +786,8 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **v4.20.8:** the owner found the idle face's time and music badge almost touching. Measured (`i1`, phys px): the badge (bottom-right, `right 6vw / bottom 10vh`) began at x 1197 while the time ended at x 1235, so the columns overlapped by ~40 px, with ~13 px vertically between the digits and the art. The drifts (face up/right, badge down/left, out of phase) could close that gap. Its bottom also didn't match the face's (10vh vs 9vh). The owner chose the top-right corner from three options (top-right / on the weather row / under the weather). The badge is now at `top 9vh / right 7vw`, mirroring the face's `bottom 9vh / left 7vw`. Measured on `screens/v4.20.8-idle.png`: badge right inset 137 px = date's left inset 137 px, and badge top 110 px vs weather bottom inset 115 px (drift). Nothing else changed (night red, dim, drift).
 - **v4.20.9:** the owner preferred the old bottom-right badge, with a smaller time. The badge is back at bottom-right with `right 7vw` (mirrors the face's left 7vw) and `bottom calc(9vh - 21px)` (centred on the weather row), `max-width 32vw` (was 36vw). The time is 290 → 250 px (letter-spacing −14 → −12, margin −12 → −10). Portrait (≤ 900 px wide) puts the badge top-right, since it can't share the bottom band there. Measured on `screens/v4.20.9-idle.png` (phys px): badge right inset 137 = date's left inset 137; badge centre y 1068 vs weather row 1063. "1:00" ends at x 870. A four-digit time (scaled from v4.20.8's "12:55" at 290 px) ends at ~x 1090, and the badge's art starts at x 1171 (capped width: never left of ~1172), so the gap is ~80 px. The badge's top (1012) is also below the time's bottom (990). The drifts never close both gaps at once: at the 50 % keyframe they come 46 px closer horizontally but move 42 px further apart vertically.
 - **v4.20.10:** the owner asked for a slightly larger time: 250 → 262 px (letter-spacing −12.5, margin −11). The badge cap is 32vw → 31vw to keep the gap: a four-digit time ends at ~x 1131 phys, and the badge's left edge can be no further left than ~x 1191, so ≥ 60 phys px apart even at max width. Screenshot `screens/v4.20.10-idle.png` ("1:02" ends at x 895). The badge was hidden (paused longer than collapse_after), so it wasn't in the shot. Its placement is unchanged from v4.20.9.
+
+## 2026-12-03 — Repo renamed to android-home-panel
+- History rewritten to drop AI attribution trailers from every commit; repo recreated as github.com/Abhilash-3107/android-home-panel (old `tablet-panel` repo deleted). Local path is now `~/Projects/android-home-panel`.
+- Path and name references updated; `panel-deploy` skill now says commits carry no AI attribution lines. ODIN-STEPS and research notes reworded; scratch paths removed.
+- Comment/manifest-only changes in `ha-config/` and `device/` reach the tablet on the next deploy; nothing functional changed.
