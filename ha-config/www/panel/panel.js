@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.7";
+const PANEL_VERSION = "4.20.8";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2667,7 +2667,9 @@ const Ambient = {
         .date { font-size: 30px; font-weight: 600; letter-spacing: -.4px; margin-bottom: 14px; opacity:.92; } /* date above the time, as on the main page and the Lock Screen */
         .wx { display:flex; align-items:center; gap: 12px; font-size: 26px; font-weight: 500; margin-top: 18px; opacity:.85; }
         .wx ha-icon { --mdc-icon-size: 34px; }
-        .np { position:absolute; right: 6vw; bottom: 10vh; display:flex; align-items:center; gap: 16px; max-width: 36vw; opacity:.92; transition: opacity .8s; animation: ndrift 340s ease-in-out infinite alternate; }
+        /* v4.20.8 the badge sits in the top-right corner, mirroring the face's bottom-left insets (7vw / 9vh): at bottom-right it sat under the time's
+           last digits (~13 px apart, overlapping columns) and the out-of-phase drifts could close the gap. Diagonal = they can never meet. */
+        .np { position:absolute; right: 7vw; top: 9vh; display:flex; align-items:center; gap: 16px; max-width: 36vw; opacity:.92; transition: opacity .8s; animation: ndrift 340s ease-in-out infinite alternate; }
         @keyframes ndrift { 0%{translate:0 0} 50%{translate:-1.6vw 2.2vh} 100%{translate:1vw 1vh} } /* burn-in: the static badge drifts like the face, out of phase */
         .np .tx { min-width:0; flex:1; }
         .np .npb { width: 64px; height: 64px; border-radius: 32px; flex-shrink:0; display:flex; align-items:center; justify-content:center; cursor:pointer; border:0; padding:0; color:inherit; font:inherit; outline:none;
