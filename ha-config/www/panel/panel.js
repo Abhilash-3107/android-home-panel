@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.8";
+const PANEL_VERSION = "4.20.9";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2663,13 +2663,14 @@ const Ambient = {
         :host(.on) .face { transform: none; }
         :host(.leaving) .face { transform: scale(1.08); }
         @keyframes fdrift { 0%{translate:0 0} 50%{translate:2vw -3vh} 100%{translate:-1vw -1vh} }
-        .time { font-size: 290px; font-weight: 250; letter-spacing: -14px; line-height: .84; margin-left: -12px; }
+        .time { font-size: 250px; font-weight: 250; letter-spacing: -12px; line-height: .84; margin-left: -10px; }
         .date { font-size: 30px; font-weight: 600; letter-spacing: -.4px; margin-bottom: 14px; opacity:.92; } /* date above the time, as on the main page and the Lock Screen */
         .wx { display:flex; align-items:center; gap: 12px; font-size: 26px; font-weight: 500; margin-top: 18px; opacity:.85; }
         .wx ha-icon { --mdc-icon-size: 34px; }
-        /* v4.20.8 the badge sits in the top-right corner, mirroring the face's bottom-left insets (7vw / 9vh): at bottom-right it sat under the time's
-           last digits (~13 px apart, overlapping columns) and the out-of-phase drifts could close the gap. Diagonal = they can never meet. */
-        .np { position:absolute; right: 7vw; top: 9vh; display:flex; align-items:center; gap: 16px; max-width: 36vw; opacity:.92; transition: opacity .8s; animation: ndrift 340s ease-in-out infinite alternate; }
+        /* v4.20.9 (owner: v4.20.8's top-right badge was worse) back at bottom-right, mirroring the face (right 7vw = its left 7vw), centred on the weather
+           row (wx row ~34 px tall at the face's 9vh bottom: 17 - 38 = -21). Kept clear of the time by width, not height: the time is 250 px (was 290,
+           tabular digits so always ~618 px wide, ending ~x 696) and the badge is capped at 32vw (its left edge >= x 780), so >= ~38 px even at the worst drift. */
+        .np { position:absolute; right: 7vw; bottom: calc(9vh - 21px); display:flex; align-items:center; gap: 16px; max-width: 32vw; opacity:.92; transition: opacity .8s; animation: ndrift 340s ease-in-out infinite alternate; }
         @keyframes ndrift { 0%{translate:0 0} 50%{translate:-1.6vw 2.2vh} 100%{translate:1vw 1vh} } /* burn-in: the static badge drifts like the face, out of phase */
         .np .tx { min-width:0; flex:1; }
         .np .npb { width: 64px; height: 64px; border-radius: 32px; flex-shrink:0; display:flex; align-items:center; justify-content:center; cursor:pointer; border:0; padding:0; color:inherit; font:inherit; outline:none;
@@ -2691,7 +2692,7 @@ const Ambient = {
         :host(.red) .np img { display:none; }
         .date { display:flex; align-items:center; gap: 22px; }
         @media (prefers-reduced-motion: reduce) { .b, .face, .np { animation:none; } }
-        @media (max-width: 900px) { .time { font-size: 200px; letter-spacing: -10px; } }
+        @media (max-width: 900px) { .time { font-size: 200px; letter-spacing: -10px; } .np { bottom:auto; top: 9vh; max-width: 60vw; } } /* portrait: too narrow to share the bottom band */
       </style>
       <div class="flow"><div class="b b1"></div><div class="b b2"></div><div class="b b3"></div><div class="b b4"></div><div class="vign"></div></div>
       <div class="face"><div class="date"><span class="dt"></span></div><div class="time"></div><div class="wx"><ha-icon></ha-icon><span></span></div></div>
