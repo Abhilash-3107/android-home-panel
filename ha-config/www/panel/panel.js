@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.12";
+const PANEL_VERSION = "4.20.13";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2640,8 +2640,8 @@ class PanelMediaCard extends PanelBase {
 /* ---------- ambient "Flow" face ---------- */
 const Ambient = {
   el: null, root: null, cfg: null, hass: null, timer: null, shown: false, users: 0,
-  palettes: { // v4.20.12 (owner): day = Cobalt, evening = Twilight; deeper, neighbouring hues so screen-blended overlaps no longer wash out to white
-    morning: ["#ffb199", "#ff6fae", "#7c83ff", "#55d6ff"], day: ["#2f5fe0", "#4a3fc8", "#1c78c0", "#2a3a9e"],
+  palettes: { // v4.20.12-13 (owner): morning = Sunrise Coral, day = Cobalt, evening = Twilight; deeper, neighbouring hues so screen-blended overlaps no longer wash out to white
+    morning: ["#e06a4a", "#c2445e", "#d08a3a", "#8a3f7a"], day: ["#2f5fe0", "#4a3fc8", "#1c78c0", "#2a3a9e"],
     evening: ["#3b4fc4", "#7a3fb0", "#b84a78", "#24408f"], night: ["#1e1b6b", "#3b1d6e", "#0f3a6b", "#4b1f5e"],
   },
   attach(cfg, hass) {
