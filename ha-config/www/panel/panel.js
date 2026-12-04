@@ -30,7 +30,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.10";
+const PANEL_VERSION = "4.20.11";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -306,7 +306,17 @@ const GLASS = `
   @media (prefers-reduced-transparency: reduce) { .glass { background: var(--glass-solid, #24243a); backdrop-filter:none; -webkit-backdrop-filter:none; } }
   @media (prefers-contrast: more) { .glass { --muted: var(--card-fg, #fff); box-shadow: inset 0 0 0 1.5px var(--card-fg-3, rgba(255,255,255,.4)); } }
 `;
+/* v4.20.11 focus ring: only for real keyboard navigation. A tap leaves focus on the button / weather card, and the WebView's
+   default ring (white outline) stayed there until the next tap elsewhere. Rings are off by default; a Tab / arrow key turns them on
+   (a custom property on <html>, inherited through every shadow root), any pointer press turns them off again. */
+{
+  const ring = (on) => document.documentElement.style.setProperty("--panel-focus-ring", on ? "2px solid rgba(255,255,255,.85)" : "none");
+  ring(false);
+  addEventListener("keydown", (e) => { if (/^(Tab|Arrow)/.test(e.key)) ring(true); }, { capture: true, passive: true });
+  addEventListener("pointerdown", () => ring(false), { capture: true, passive: true });
+}
 const BASE = `
+  :focus { outline: var(--panel-focus-ring, none); outline-offset: 2px; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; text-align: inherit; }
   .press { transition: transform var(--dur-snappy) var(--spring-snappy), background-color .35s var(--ease-out), color .35s var(--ease-out), opacity .35s var(--ease-out); }
   .press:active, .press.down { transform: scale(.96); transition-duration: .12s, .35s, .35s, .35s; transition-timing-function: var(--ease-out); }
