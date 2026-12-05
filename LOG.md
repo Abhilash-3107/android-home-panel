@@ -841,3 +841,10 @@ Owner's design notes: the layout must not change shape with playback, and the so
 - **v4.22.5 (owner):** removed the Brightness footer ("Adjusts to the room… until the next change"). "Good design means less text; the user must know what they are seeing."
 - **v4.22.6 (owner):** the white grabber on the lamp-controls sheet (long-press a lamp tile) suggested swipe-to-close, which it is not. The grabber is now hidden on every sheet that zooms out of a card (iPad form sheets have none: HIG Sheets puts a grabber only on resizable sheets); those close with ✕ or the dim. Only Settings (dropped from the top edge) keeps it, at its bottom edge.
 - **v4.22.7 (owner):** less text: removed the Dim at Night footer, the Appearance footer ("Dark until sunrise…" / "Turn on Automatic…") and the Start After page footer. The controls say it themselves.
+
+## 2026-12-06 — Phase 22: Up Next rows are tappable (v4.23)
+- **Owner:** "is none of the options from up next on spotify clickable?" They weren't: Spotify's Web API has no "play this queue item", so the rows were display-only.
+- New `panel_spotify.play_from_queue {uri, index}`. A song from the playing playlist/album (not one queued by hand ahead of it) restarts that context at its position (`PUT /me/player/play` with `offset.position`; playlist songs read from `/playlists/{id}/items`, Feb 2026 API, up to 1000). Hand-queued songs, or anything else, are reached by pausing, skipping index+1 times, checking where it landed, and resuming. A skipped song never plays long enough to count as played. With shuffle on, it restarts the context at the song.
+- Up Next rows are now buttons on the card's back and in the Spotify sheet (`SP.jump`). Errors: "That song isn't up next anymore." / "Spotify couldn't play that right now."
+- Verified on the tablet: a playlist song took the context route (~2 s, debug log "via spotify:playlist:… position 5"); a hand-queued song took the skip route (~4 s) and landed on the right song.
+- Undo: `git revert` this commit, `tools/deploy-config restart`.

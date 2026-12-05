@@ -1,4 +1,4 @@
-"""Panel Spotify helpers (android-home-panel v4.18.1).
+"""Panel Spotify helpers (android-home-panel v4.23).
 
 Services (all use the Spotify integration's own client and OAuth session; no credentials here):
 - play_in_album {track}: plays the track inside its album (Spotify "offset"), so Next continues with the album
@@ -6,6 +6,10 @@ Services (all use the Spotify integration's own client and OAuth session; no cre
   cannot start a song radio, so this is the closest a remote control can get (v4.9.4).
 - queue -> {queue: [...]}: the real Up Next (GET /me/player/queue, up to 20 items) (v4.11).
 - add_to_queue {uri}: POST /me/player/queue (tracks and episodes only; Spotify can't remove or reorder) (v4.11).
+- play_from_queue {uri, index}: jump to an Up Next item (v4.23). The Web API has no "play queue item", so: a song that
+  belongs to the playing playlist/album (and isn't one queued by hand ahead of it) restarts that context at the song's
+  position; anything else is reached by pausing, skipping index+1 times, then resuming (a skipped song never plays long
+  enough to count as played).
 - library_status {uri} -> {saved, can_save}: is it in Liked Songs; can_save = the token has user-library-modify (v4.11).
 - set_saved {uri, saved}: save to / remove from the library (PUT/DELETE /me/library, Feb 2026 API) (v4.11).
 - refresh: refreshes the Spotify state now (coordinator.async_refresh, NOT the debounced async_request_refresh that
@@ -43,6 +47,7 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 SCHEMA = vol.Schema({vol.Required("track"): vol.All(cv.string, vol.Match(TRACK_RE))})
 URI_SCHEMA = vol.Schema({vol.Required("uri"): vol.All(cv.string, vol.Match(URI_RE))})
 QUEUE_SCHEMA = vol.Schema({vol.Required("uri"): vol.All(cv.string, vol.Match(QUEUE_RE))})
+JUMP_SCHEMA = vol.Schema({vol.Required("uri"): vol.All(cv.string, vol.Match(QUEUE_RE)), vol.Required("index"): vol.All(vol.Coerce(int), vol.Range(min=0, max=49))})
 SAVE_SCHEMA = vol.Schema({vol.Required("uri"): vol.All(cv.string, vol.Match(URI_RE)), vol.Required("saved"): cv.boolean})
 
 
@@ -77,6 +82,41 @@ def _thumb(images: list[dict]) -> str:
         if (i.get("width") or 0) >= 96:
             return i["url"]
     return imgs[-1]["url"] if imgs else ""
+
+
+async def _context_uris(client, ctx: str) -> list[str]:  # noqa: ANN001
+    """The track URIs of a playlist (up to 1000) or album, in order; [] for any other context or on failure."""
+    m = re.match(r"^spotify:(playlist|album):([A-Za-z0-9]{22})$", ctx or "")
+    if not m:
+        return []
+    kind, ident = m.groups()
+    path = f"v1/playlists/{ident}/items" if kind == "playlist" else f"v1/albums/{ident}/tracks"
+    uris: list[str] = []
+    try:
+        for page in range(20):
+            body = json.loads(await client._get(path, params={"limit": 50, "offset": page * 50}) or "{}")  # noqa: SLF001
+            items = body.get("items") or []
+            for it in items:  # playlist rows hold the song under "item" (Feb 2026 API) or "track"; album rows are the song
+                t = (it.get("item") or it.get("track") or {}) if kind == "playlist" else it
+                uris.append((t or {}).get("uri") or "")
+            if len(items) < 50 or not body.get("next"):
+                break
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("panel_spotify: reading %s failed: %s", ctx, err)
+        return []
+    return uris
+
+
+def _context_start(queue: list[str], tracks: list[str], cur: str | None) -> tuple[int, int] | None:
+    """Where the context's own songs begin in Up Next (songs queued by hand come first): (queue index k, context
+    position of queue[k]); None when Up Next doesn't follow the context (shuffle, or the song isn't in it)."""
+    starts = [p + 1 for p, u in enumerate(tracks) if u == cur]
+    for k in range(len(queue)):
+        for s in starts:
+            n = min(len(queue) - k, len(tracks) - s)
+            if n > 0 and queue[k : k + n] == tracks[s : s + n]:
+                return k, s
+    return None
 
 
 def _item(t: dict | None) -> dict | None:
@@ -151,6 +191,75 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         except Exception as err:
             raise HomeAssistantError(f"Spotify couldn't add to the queue: {err}") from err
 
+    async def play_from_queue(call: ServiceCall) -> None:
+        data = _entry().runtime_data
+        client = data.coordinator.client
+        uri, index = call.data["uri"], call.data["index"]
+        try:
+            body = json.loads(await client._get("v1/me/player/queue") or "{}")  # noqa: SLF001
+            pb = json.loads(await client._get("v1/me/player") or "{}")  # noqa: SLF001
+        except Exception as err:
+            raise HomeAssistantError(f"Spotify couldn't read the queue: {err}") from err
+        queue = [(t or {}).get("uri") or "" for t in body.get("queue") or []]
+        cur = (body.get("currently_playing") or {}).get("uri")
+        if index >= len(queue) or queue[index] != uri:
+            if uri not in queue:
+                raise HomeAssistantError("not_in_queue")
+            index = queue.index(uri)
+        ctx = (pb.get("context") or {}).get("uri")
+        playing = bool(pb.get("is_playing"))
+
+        # 1. a song of the playing playlist/album: restart the context there
+        tracks = await _context_uris(client, ctx)
+        if tracks and uri in tracks:
+            pos = None
+            if not pb.get("shuffle_state"):
+                start = _context_start(queue, tracks, cur)
+                if start and index >= start[0]:
+                    pos = start[1] + index - start[0]
+                elif start is None:
+                    pos = tracks.index(uri)
+            else:
+                pos = tracks.index(uri)  # with shuffle Spotify starts there and shuffles the rest
+            if pos is not None:
+                try:
+                    _LOGGER.debug("panel_spotify: jump to %s via %s position %s", uri, ctx, pos)
+                    await client._put("v1/me/player/play", {"context_uri": ctx, "offset": {"position": pos}, "position_ms": 0})  # noqa: SLF001
+                    await asyncio.sleep(0.6)
+                    await data.coordinator.async_refresh()
+                    return
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("panel_spotify: context jump failed (%s), skipping instead", err)
+
+        # 2. skip to it, paused so the songs in between stay silent
+        _LOGGER.debug("panel_spotify: jump to %s by skipping %s (context %s, %s tracks read)", uri, index + 1, ctx, len(tracks))
+        try:
+            if playing:
+                await client.pause_playback()
+            for _ in range(index + 1):
+                await client.next_track()
+                await asyncio.sleep(0.25)
+            for _ in range(2):  # a next can get lost: check where we landed and finish the skips
+                await asyncio.sleep(0.5)
+                now = json.loads(await client._get("v1/me/player/queue") or "{}")  # noqa: SLF001
+                if ((now.get("currently_playing") or {}).get("uri")) == uri:
+                    break
+                rest = [(t or {}).get("uri") for t in now.get("queue") or []]
+                if uri not in rest:
+                    break
+                for _ in range(rest.index(uri) + 1):
+                    await client.next_track()
+                    await asyncio.sleep(0.25)
+        except Exception as err:
+            raise HomeAssistantError(f"Spotify couldn't skip ahead: {err}") from err
+        finally:
+            if playing:
+                try:
+                    await client._put("v1/me/player/play")  # noqa: SLF001
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("panel_spotify: resume after skipping: %s", err)
+            await data.coordinator.async_refresh()
+
     async def library_status(call: ServiceCall) -> ServiceResponse:
         entry = _entry()
         try:
@@ -184,6 +293,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.services.async_register(DOMAIN, "play_in_album", play_in_album, schema=SCHEMA)
     hass.services.async_register(DOMAIN, "queue", queue, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "add_to_queue", add_to_queue, schema=QUEUE_SCHEMA)
+    hass.services.async_register(DOMAIN, "play_from_queue", play_from_queue, schema=JUMP_SCHEMA)
     hass.services.async_register(DOMAIN, "library_status", library_status, schema=URI_SCHEMA, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "set_saved", set_saved, schema=SAVE_SCHEMA)
     hass.services.async_register(DOMAIN, "request_library_access", request_library_access)
