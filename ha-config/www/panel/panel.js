@@ -1,7 +1,9 @@
 /*
  * Home panel frontend module v3 — Apple-grade wall panel (loaded via frontend.extra_module_url). Rules: ~/Projects/android-home-panel/DESIGN.md
  *
- *  custom:panel-hero-card      date + clock (rolling digits) on the wallpaper; ⋯ / long-press clock = Settings sheet
+ *  custom:panel-hero-card      date + clock (rolling digits) on the wallpaper; long-press clock = Settings sheet
+ *  v4.21: swipe down from the top edge = Settings (follows the finger, like Control Center); swipe again = One UI notification shade.
+ *         The ⋯ button and its menu are gone (everything in it is in Settings).
  *  custom:panel-forecast-card  weather widget: now (location, temp, glyph, AQI slot) + Today and the next 2 days with a "now" dot; tap = Weather sheet (hourly, 10 days)
  *  v4.13: compact Now Playing on the main page; tap = full player sheet (player + library). v4.12: Now Playing pared back to Apple Music: trio + volume + plain glyphs (library, route, ⋯); Like / Shuffle / Repeat / Sleep Timer in the ⋯ pull-down.
  *  v4.11: Spotify — shuffle/repeat on the card, Like (Liked Songs), real Up Next + Add to Up Next (custom_components/panel_spotify), Sleep Timer (packages/sleep.yaml).
@@ -18,7 +20,7 @@
  * v4.1: clock weight 250, StandBy-style red night idle face,
  * "More" removed from Settings.
  *  custom:panel-media-card     Now Playing: artwork, progress, transport, volume + "Play On" route button
- *  custom:panel-lights-card    "Lights ›" section (opens Lights sheet with scenes) + lamp tiles (tap = toggle, hold = controls)
+ *  custom:panel-lights-card    "Lights · N On" label + lamp tiles (tap = toggle, drag = brightness, hold = controls); scenes are in Settings (v4.22.3)
  *  custom:panel-ambient-card   invisible; idle "Flow" face, pixel shift
  *
  * Battery (Phase 4d): status glyph + % beside the date while on battery, Apple-style "Low Battery" alert at 20/10/5 %
@@ -30,7 +32,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.20.13";
+const PANEL_VERSION = "4.22.7";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -686,6 +688,9 @@ const SP = {
   },
 };
 
+const LIGHTS = { scenes: [] }; // the lights card's scenes (dashboard config), shown in the Settings sheet
+const IDLE_OPTS = [[60, "1 Minute"], [120, "2 Minutes"], [300, "5 Minutes"], [0, "Never"]];
+const idleLabel = (v) => (IDLE_OPTS.find((x) => x[0] === v) || [, `${Math.round(v / 60)} Minutes`])[1];
 const nightWindow = () => { const c = Ambient.cfg || {}, f = (h) => `${String(h).padStart(2, "0")}:00`; return `${f(c.dim_from ?? 23)} to ${f(c.dim_until ?? 6)}`; };
 
 /* ---------- the sheet: one at a time, pages pushed inside it ---------- */
@@ -734,6 +739,7 @@ const SHEET_CSS = `
           --sh-bg: var(--panel-sheet-bg, rgba(30,30,34,.74)); --sh-group: var(--panel-sheet-group, rgba(255,255,255,.07));
           --sh-fill: var(--panel-sheet-fill, rgba(118,118,128,.24)); --sh-fill-2: var(--panel-sheet-fill-2, rgba(118,118,128,.32));
           --sh-sep: var(--panel-sheet-sep, rgba(84,84,88,.5)); --sh-thumb: var(--panel-sheet-thumb, #636366);
+          --sh-tint: var(--panel-sheet-tint, #409cff);
           --sl-track: var(--sh-fill); --sl-fill: var(--sh-fg); }
   ${BASE}${SLIDER_CSS}
   .dim { position:absolute; inset:0; background: rgba(0,0,0,.35); opacity:0; transition: opacity .35s var(--ease-out); }
@@ -746,9 +752,12 @@ const SHEET_CSS = `
            opacity:0; transform: translate(var(--ox,0px), var(--oy,0px)) scale(var(--os,.9));
            transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out), height var(--dur-smooth) var(--spring-smooth), width var(--dur-smooth) var(--spring-smooth); will-change: transform; }
   :host(.open) .sheet { opacity:1; transform: translate(0, var(--dy, 0px)) scale(1); }
-  .sheet.drag { transition: none; }
   .sheet.nh { transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out); } /* no height animation while the sheet is zooming in */
-  .grab { position:absolute; top: 7px; left: 50%; width: 40px; height: 5px; margin-left:-20px; border-radius: 3px; background: var(--sh-fg-3); }
+  .sheet.drag { transition: none; } /* after .nh (v4.21.3): a finger-driven sheet must never animate; .nh used to win and every move sprang */
+  .grab { position:absolute; top: 7px; left: 50%; width: 40px; height: 5px; margin-left:-20px; border-radius: 3px; background: var(--sh-fg-3); z-index: 1; }
+  .grab::after { content:""; position:absolute; inset: -22px -40px; } /* a 48 px tall, 120 px wide handle (Material: grabber >= 48 dp) */
+  .sheet:not(.top) .grab { display:none; } /* v4.22.6: a centred form sheet (opened from a card: lamp controls, Spotify, …) has no grabber on iPad; it closes with ✕ or the dim */
+  .sheet.top .grab { top:auto; bottom: 8px; } /* v4.22.2: a sheet that came down from the top has its grabber on the edge you pull (Notification Center) */
   header { flex-shrink:0; height: 76px; display:grid; grid-template-columns: 64px 1fr 64px; align-items:center; padding: 6px 14px 0; touch-action:none; }
   .lead { position:relative; width: var(--btn-s); height: var(--btn-s); border-radius: 22px; background: var(--sh-fill); display:flex; align-items:center; justify-content:center; }
   .lead::after { content:""; position:absolute; inset:-6px; } /* 56 px hit area, like the clock-area ⋯ button */
@@ -821,10 +830,10 @@ const SHEET_CSS = `
   /* grouped list (settings, play on) */
   .group { background: var(--sh-group); border-radius: 20px; overflow:hidden; }
   .row { min-height: 60px; display:flex; align-items:center; gap: 14px; padding: 0 18px; box-sizing:border-box; width:100%; font-size: 17px; font-weight: 500; position:relative; }
-  .row + .row::before { content:""; position:absolute; top:0; left: 18px; right:0; height: 1px; background: var(--sh-sep); transform: scaleY(.5); }
+  .row + .row::before, .aps + .row::before { content:""; position:absolute; top:0; left: 18px; right:0; height: 1px; background: var(--sh-sep); transform: scaleY(.5); }
   .row .lbl { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .row .ri { --mdc-icon-size: 24px; opacity:.85; }
-  .row .chk { --mdc-icon-size: 24px; color: var(--accent); opacity:0; transition: opacity .2s; }
+  .row .chk { --mdc-icon-size: 24px; color: var(--sh-tint); opacity:0; transition: opacity .2s; }
   .row.sel .chk { opacity:1; }
   .row .chev { --mdc-icon-size: 22px; color: var(--sh-fg-3); }
   .row.btn:active { background: var(--sh-fill); }
@@ -839,7 +848,45 @@ const SHEET_CSS = `
                 transition: transform var(--dur-snappy) var(--spring-snappy); }
   .sw2.on { background: var(--ok); }
   .sw2.on::after { transform: translateX(25px); }
-  .ver { text-align:center; font-size: 12px; color: var(--sh-fg-3); margin-top: 22px; }
+  .ver { text-align:center; font-size: 12px; color: var(--sh-fg-2); margin-top: 14px; } /* v4.22.4: fg-3 was under 4.5:1 */
+  /* Settings (v4.22): iPadOS Settings anatomy. Two-line rows, tinted action rows (no chevron: chevrons mean navigation),
+     Appearance thumbnails of this panel with radio checks (Display & Brightness). */
+  .row.btn { text-align:left; transition: background-color .25s var(--ease-out); }
+  .row.btn:active { transition-duration: 0s; }
+  .row .lbl { font-feature-settings: "cv11" 1; } /* no tnum on labels: Inter's tabular hyphen spaces out "Auto-Brightness" */
+  .row.two { padding-top: 10px; padding-bottom: 10px; min-height: 68px; }
+  .row .lbl small { display:block; font-size: 14px; font-weight: 500; color: var(--sh-fg-2); margin-top: 3px; }
+  .row.act .lbl { color: var(--sh-tint); }
+  .row .val + .chev { margin-left: -8px; }
+  .sgrid { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 24px; align-items:start; } /* v4.22: two columns in landscape, so the page fits and a drag up anywhere closes it (v4.21.6) */
+  @media (max-width: 959px) { .sgrid { grid-template-columns: minmax(0, 1fr); } }
+  .sgrid .sec:first-child { margin-top: 22px; } /* below the full-width Scenes row */
+  .pc > div > .scenes .scene { height: 88px; }
+  .aps { display:grid; grid-template-columns: repeat(2, 160px); justify-content:center; gap: 0 36px; padding: 22px 12px 18px; position:relative; }
+  .apc { display:flex; flex-direction:column; align-items:center; gap: 10px; }
+  .apt { position:relative; display:block; width: 160px; height: 100px; border-radius: 14px; overflow:hidden; isolation:isolate;
+         box-shadow: 0 0 0 1px var(--sh-sep), 0 6px 18px rgba(0,0,0,.16); }
+  .apt.light { background: radial-gradient(124px 96px at 0% 0%, #0f7f95 0%, transparent 60%), radial-gradient(124px 110px at 100% 0%, #2f62d8 0%, transparent 60%),
+               radial-gradient(138px 110px at 85% 100%, #5b3fc8 0%, transparent 60%), radial-gradient(110px 96px at 0% 100%, #1576c0 0%, transparent 60%),
+               linear-gradient(135deg, #1670b8 0%, #3d4fd0 100%); }
+  .apt.dark { background: radial-gradient(124px 96px at 0% 0%, #1c2a6b 0%, transparent 62%), radial-gradient(124px 110px at 100% 0%, #3a1f6e 0%, transparent 60%),
+              radial-gradient(138px 110px at 85% 100%, #102a52 0%, transparent 60%), radial-gradient(110px 96px at 0% 100%, #2b1450 0%, transparent 60%),
+              linear-gradient(135deg, #0b0e22 0%, #120a24 100%); }
+  .apt .ad { position:absolute; left: 21px; top: 26px; width: 38px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.75); }
+  .apt .ak { position:absolute; left: 0; width: 50%; top: 37px; text-align:center; font-size: 24px; font-weight: 300; letter-spacing: -.6px; color:#fff; line-height: 1; }
+  .apt .g { position:absolute; border-radius: 6px; }
+  .apt .g1 { left: 52%; right: 6%; top: 9px; height: 26px; }
+  .apt .g2 { left: 52%; width: 25%; top: 40px; bottom: 9px; }
+  .apt .g3 { right: 6%; width: 14%; top: 40px; bottom: 9px; }
+  .apt.light .g { background: rgba(255,255,255,.72); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.9); }
+  .apt.dark .g { background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.18); }
+  .apl { font-size: 15px; font-weight: 600; }
+  .rad { width: 26px; height: 26px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--sh-fg-3); display:flex; align-items:center; justify-content:center; color:#fff;
+         transition: background-color .25s var(--ease-out), box-shadow .25s var(--ease-out); }
+  .rad ha-icon { --mdc-icon-size: 16px; opacity:0; transform: scale(.4); transition: opacity .2s var(--ease-out), transform var(--dur-snappy) var(--spring-snappy); }
+  .apc.sel .rad { background: var(--accent); box-shadow: none; }
+  .apc.sel .rad ha-icon { opacity:1; transform: none; }
+  .aps { transition: opacity .3s var(--ease-out); }
   /* brightness slider (Control Center style fill, inside a grouped row) */
   .brow { gap: 14px; }
   .brow .bi { --mdc-icon-size: 20px; color: var(--sh-fg-2); flex-shrink:0; } .brow .bi.big { --mdc-icon-size: 26px; }
@@ -884,38 +931,44 @@ const SHEET_CSS = `
 
 const DEV_ICON = (n) => /macbook|mac|laptop|pc|computer/i.test(n) ? "mdi:laptop" : /tab|ipad|panel|sm-x/i.test(n) ? "mdi:tablet" : /phone|iphone|pixel/i.test(n) ? "mdi:cellphone" : /tv|cast/i.test(n) ? "mdi:television" : "mdi:speaker";
 
+/* Scene buttons (Home's scene tiles): optimistic 3 s highlight, Music toggles off on a second tap. Used by Settings (v4.22.3) and the Lights sheet. */
+function sceneGrid(S) {
+  const el = document.createElement("div");
+  el.className = "scenes"; el.style.setProperty("--sn", S.length);
+  el.innerHTML = S.map((s, i) => `<button class="scene press" data-i="${i}" aria-pressed="false"><div class="si"><ha-icon icon="${esc(s.icon)}"></ha-icon></div><div class="sn">${esc(s.name)}</div></button>`).join("");
+  let pend = null, pt = null; // optimistic highlight: the tapped scene shows active at once (3 s) while the bulbs answer
+  const hl = (hass) => { const i = pend && Date.now() < pend.until ? pend.i : activeScene(S, hass); el.querySelectorAll(".scene").forEach((b) => { const on = +b.dataset.i === i; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); }); };
+  el.querySelectorAll(".scene").forEach((b) => b.addEventListener("click", () => {
+    const s = S[+b.dataset.i], hass = Panel.hass; haptic();
+    b.classList.remove("ran"); void b.offsetWidth; b.classList.add("ran");
+    const was = b.classList.contains("active");
+    if (s.toggle && was) { // tapping the active Music scene again ends it (and restores the lamp)
+      const off = s.off_entity || s.entity; pend = { i: -1, until: Date.now() + 3000 };
+      hass.callService(off.split(".")[0], "turn_on", { entity_id: off });
+    } else {
+      if (!s.match_entity) MusicSync.stop(); // any other scene is a manual takeover
+      const night = s.night_variables && Veil.night(), vars = night ? s.night_variables : s.variables;
+      pend = { i: +b.dataset.i, until: Date.now() + 3000 };
+      hass.callService(s.entity.split(".")[0], "turn_on", { entity_id: s.entity, ...(vars ? { variables: vars } : {}) });
+    }
+    hl(hass); clearTimeout(pt); pt = setTimeout(() => Panel.hass && hl(Panel.hass), 3100);
+  }));
+  return { el, sync: hl, destroy() { clearTimeout(pt); } };
+}
+
 const Pages = {
   /* Lights: scenes + every lamp (Home's "Lights" category view) */
   lights(p) {
-    const el = document.createElement("div"), S = p.scenes || [];
-    el.innerHTML = `<div class="sub"></div>
-      ${S.length ? `<div class="sec">Scenes</div><div class="scenes" style="--sn:${S.length}">${S.map((s, i) => `
-        <button class="scene press" data-i="${i}" aria-pressed="false"><div class="si"><ha-icon icon="${esc(s.icon)}"></ha-icon></div><div class="sn">${esc(s.name)}</div></button>`).join("")}</div>` : ""}
-      <div class="sec">Lights</div><div class="lamps"></div>`;
+    const el = document.createElement("div"), S = p.scenes || [], sg = sceneGrid(S);
+    el.innerHTML = `<div class="sub"></div>${S.length ? `<div class="sec">Scenes</div>` : ""}<div class="sgw"></div><div class="sec">Lights</div><div class="lamps"></div>`;
+    el.querySelector(".sgw").replaceWith(sg.el);
     const tiles = (p.lights || []).map((l) => lampTile(l, { flat: true, more: true, onOpen: () => Sheet.push({ type: "light", ...l }) }));
     tiles.forEach((t) => el.querySelector(".lamps").appendChild(t));
-    let pend = null, pt = null; // optimistic highlight: the tapped scene shows active at once (3 s) while the bulbs answer
-    const hl = (hass) => { const i = pend && Date.now() < pend.until ? pend.i : activeScene(S, hass); el.querySelectorAll(".scene").forEach((b) => { const on = +b.dataset.i === i; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); }); };
-    el.querySelectorAll(".scene").forEach((b) => b.addEventListener("click", () => {
-      const s = S[+b.dataset.i], hass = Panel.hass; haptic();
-      b.classList.remove("ran"); void b.offsetWidth; b.classList.add("ran");
-      const was = b.classList.contains("active");
-      if (s.toggle && was) { // tapping the active Music scene again ends it (and restores the lamp)
-        const off = s.off_entity || s.entity; pend = { i: -1, until: Date.now() + 3000 };
-        hass.callService(off.split(".")[0], "turn_on", { entity_id: off });
-      } else {
-        if (!s.match_entity) MusicSync.stop(); // any other scene is a manual takeover
-        const night = s.night_variables && Veil.night(), vars = night ? s.night_variables : s.variables;
-        pend = { i: +b.dataset.i, until: Date.now() + 3000 };
-        hass.callService(s.entity.split(".")[0], "turn_on", { entity_id: s.entity, ...(vars ? { variables: vars } : {}) });
-      }
-      hl(hass); clearTimeout(pt); pt = setTimeout(() => Panel.hass && hl(Panel.hass), 3100);
-    }));
-    return { title: "Lights", el, destroy() { clearTimeout(pt); }, sync(hass) {
+    return { title: "Lights", el, destroy: sg.destroy, sync(hass) {
       tiles.forEach((t) => t.update(hass));
       const n = (p.lights || []).filter((l) => hass.states[l.entity]?.state === "on").length;
       el.querySelector(".sub").textContent = n ? `${n} ${n === 1 ? "Light" : "Lights"} On` : "All Off";
-      hl(hass);
+      sg.sync(hass);
     } };
   },
 
@@ -1010,40 +1063,61 @@ const Pages = {
     } };
   },
 
-  /* Settings: appearance override (automatic by default), idle screen, night dim, more */
+  /* Settings (v4.22): an iPadOS Settings page, modelled on Display & Brightness. Inset grouped lists; Appearance as two
+     thumbnails of this panel (Light / Dark) with radio checks + an Automatic switch, as iOS does; Brightness slider +
+     Auto-Brightness; Idle Screen with a "Start After" disclosure row (pushes a checked list, like Auto-Lock), Dim at Night
+     (StandBy Night Mode) and a tinted action row. Chevrons only on rows that navigate; whole switch rows are the target. */
   settings(p) {
     const el = document.createElement("div");
-    const APP = ["Automatic", "Light", "Dark"], IDLE = [[60, "1 min"], [120, "2 min"], [300, "5 min"], [0, "Never"]];
-    const seg = segHtml;
     const bl = p.backlight || "input_select.panel_backlight_override", bn = p.backlight_pct || "input_number.panel_backlight_pct";
     const hasBL = !!(Panel.hass.states[bl] && Panel.hass.states[bn]);
-    el.innerHTML = `
-      <div class="sec">Appearance</div>${seg("app", APP)}
-      <div class="foot">Automatic switches to Dark at sunset and to Light at sunrise.</div>
+    const ent = p.appearance || "input_select.panel_appearance";
+    const thumb = (m) => `<button class="apc press" data-m="${m}" aria-label="${m}" role="radio" aria-checked="false">
+      <span class="apt ${m.toLowerCase()}" aria-hidden="true"><i class="ad"></i><b class="ak">10:09</b><i class="g g1"></i><i class="g g2"></i><i class="g g3"></i></span>
+      <span class="apl">${m}</span><span class="rad"><ha-icon icon="mdi:check-bold"></ha-icon></span></button>`;
+    const SC = p.scenes || LIGHTS.scenes, sg = sceneGrid(SC);
+    el.innerHTML = `${SC.length ? `<div class="sec">Scenes</div><div class="sgw"></div>` : ""}<div class="sgrid"><div class="scol">
       ${hasBL ? `<div class="sec">Brightness</div>
       <div class="group">
         <div class="row brow"><ha-icon class="bi" icon="mdi:brightness-5"></ha-icon><div class="bbar sld med" role="slider" aria-label="Brightness"><div class="tr"><div class="fl"></div></div></div><ha-icon class="bi big" icon="mdi:brightness-7"></ha-icon></div>
-        <div class="row"><span class="lbl">Automatic</span><button class="sw2 bauto" aria-label="Automatic brightness"></button></div>
+        <button class="row btn" data-t="bright" role="switch"><span class="lbl">Auto-Brightness</span><span class="sw2 bauto"></span></button>
       </div>
-      <div class="foot">Automatic adjusts to the room by day and dims the screen in the evening and at night. Moving the slider turns it off until the next change.</div>` : ""}
-      <div class="sec">Idle Screen</div>${seg("idle", IDLE.map((x) => x[1]))}
-      <div class="group" style="margin-top:12px">
-        <div class="row"><span class="lbl">Dim at Night</span><button class="sw2 ndim" aria-label="Dim at night"></button></div>
-        <button class="row btn" data-a="preview"><span class="lbl">Show Idle Screen Now</span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>
+` : ""}
+      <div class="sec">Idle Screen</div>
+      <div class="group">
+        <button class="row btn" data-a="after"><span class="lbl">Start After</span><span class="val iv"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>
+        <button class="row btn two" data-t="night" role="switch"><span class="lbl">Dim at Night<small>${nightWindow()}</small></span><span class="sw2 ndim"></span></button>
+        <button class="row btn act" data-a="preview"><span class="lbl">Show Idle Screen Now</span></button>
       </div>
-      <div class="foot">The idle screen appears when the panel hasn't been touched. Dim at Night turns it a dim red from ${nightWindow()}, like StandBy at night.</div>
+      </div><div class="scol">
+      <div class="sec">Appearance</div>
+      <div class="group">
+        <div class="aps" role="radiogroup" aria-label="Appearance">${thumb("Light")}${thumb("Dark")}</div>
+        <button class="row btn" data-t="app" role="switch"><span class="lbl">Automatic</span><span class="sw2 aauto"></span></button>
+      </div>
+      </div></div>
       <div class="ver">Panel ${PANEL_VERSION}</div>`;
-    const ent = p.appearance || "input_select.panel_appearance";
-    el.querySelectorAll(".app button").forEach((b) => b.addEventListener("click", () => {
-      haptic(); el.querySelector(".app").style.setProperty("--i", b.dataset.i);
-      if (Panel.hass.states[ent]) Panel.hass.callService("input_select", "select_option", { entity_id: ent, option: APP[+b.dataset.i] });
-    }));
-    // Brightness (iPadOS Display & Brightness): slider = manual level, Automatic = the schedule (adaptive by day, dim at night)
+    const $ = (s) => el.querySelector(s);
+    // v4.22.3 Scenes (the Lights sheet's options) live here now; the lamps themselves stay on the main page only.
+    $(".sgw")?.replaceWith(sg.el);
+    const sw = (row, on) => { row.querySelector(".sw2").classList.toggle("on", on); row.setAttribute("aria-checked", String(on)); };
+    // Appearance: the effective look = the HA automation's rule (Dark if chosen, or Automatic and the sun is down)
+    let mode = Panel.hass.states[ent]?.state || "Automatic", pend = 0;
+    const look = (hass, m) => (m === "Dark" || (m !== "Light" && hass.states["sun.sun"]?.state === "below_horizon") ? "Dark" : "Light");
+    const paintApp = (hass) => {
+      const cur = look(hass, mode);
+      el.querySelectorAll(".apc").forEach((b) => { const on = b.dataset.m === cur; b.classList.toggle("sel", on); b.setAttribute("aria-checked", String(on)); });
+      sw($("[data-t=app]"), mode === "Automatic");
+    };
+    const setMode = (m) => { mode = m; pend = Date.now() + 3000; paintApp(Panel.hass); if (Panel.hass.states[ent]) Panel.hass.callService("input_select", "select_option", { entity_id: ent, option: m }); };
+    el.querySelectorAll(".apc").forEach((b) => b.addEventListener("click", () => { haptic(); setMode(b.dataset.m); }));
+    $("[data-t=app]").addEventListener("click", () => { haptic(); setMode(mode === "Automatic" ? look(Panel.hass, "Automatic") : "Automatic"); });
+    // Brightness (iPadOS Display & Brightness): slider = manual level, Auto-Brightness = the schedule (adaptive by day, dim at night)
     let bDrag = false, bCur = 50, bAuto = true;
-    const bShow = (v) => { bCur = v; el.querySelector(".bbar .fl").style.transform = `scaleX(${clamp(v, 0, 100) / 100})`; el.querySelector(".bbar").setAttribute("aria-valuenow", v); };
-    const bPaint = () => { el.querySelector(".bauto").classList.toggle("on", bAuto); el.querySelector(".bbar").classList.toggle("auto", bAuto); };
+    const bShow = (v) => { bCur = v; $(".bbar .fl").style.transform = `scaleX(${clamp(v, 0, 100) / 100})`; $(".bbar").setAttribute("aria-valuenow", v); };
+    const bPaint = () => { sw($("[data-t=bright]"), bAuto); $(".bbar").classList.toggle("auto", bAuto); };
     if (hasBL) {
-      bindSlider(el.querySelector(".bbar"), {
+      bindSlider($(".bbar"), {
         get: () => bCur, throttle: 250,
         onInput: (v) => { bDrag = true; bAuto = false; bPaint(); bShow(Math.max(3, v)); },
         onCommit: (v, final) => {
@@ -1052,25 +1126,35 @@ const Pages = {
           if (Panel.hass.states[bl]?.state !== "Manual") Panel.hass.callService("input_select", "select_option", { entity_id: bl, option: "Manual" });
         },
       });
-      el.querySelector(".bauto").addEventListener("click", () => {
+      $("[data-t=bright]").addEventListener("click", () => {
         haptic(); bAuto = !bAuto; bPaint();
         Panel.hass.callService("input_select", "select_option", { entity_id: bl, option: bAuto ? "Schedule" : "Manual" });
       });
     }
-    const paintIdle = () => el.querySelector(".idle").style.setProperty("--i", Math.max(0, IDLE.findIndex((x) => x[0] === Prefs.get("idle"))));
-    el.querySelectorAll(".idle button").forEach((b) => b.addEventListener("click", () => { haptic(); Prefs.set("idle", IDLE[+b.dataset.i][0]); paintIdle(); }));
-    const sw = el.querySelector(".sw2.ndim"); // not the first .sw2: that is Brightness → Automatic (bug until v4.9.0: it painted/toggled the wrong switch)
-    const paintSw = () => sw.classList.toggle("on", !!Prefs.get("nightDim"));
-    sw.addEventListener("click", () => { haptic(); Prefs.set("nightDim", !Prefs.get("nightDim")); paintSw(); });
-    el.querySelector("[data-a=preview]").addEventListener("click", () => { Sheet.close(); setTimeout(() => Ambient.show(true), 350); });
-    // v4.1: the "More" row is gone until More has real content (it may return as a sheet); /dashboard-panel/more still works by URL.
-    paintIdle(); paintSw();
-    return { title: "Settings", el, sync(hass) {
+    // Idle Screen
+    const paintIdle = () => { $(".iv").textContent = idleLabel(Prefs.get("idle")); sw($("[data-t=night]"), !!Prefs.get("nightDim")); };
+    $("[data-a=after]").addEventListener("click", () => { haptic(); Sheet.push({ type: "idle" }); });
+    $("[data-t=night]").addEventListener("click", () => { haptic(); Prefs.set("nightDim", !Prefs.get("nightDim")); paintIdle(); });
+    $("[data-a=preview]").addEventListener("click", () => { Sheet.close(); setTimeout(() => Ambient.show(true), 350); });
+    paintIdle();
+    return { title: "Settings", destroy: sg.destroy, wide: innerWidth >= 960 ? 920 : 0, el, sync(hass) {
       const st = hass.states[ent];
-      el.querySelector(".app").style.opacity = st ? "" : ".4";
-      if (st) el.querySelector(".app").style.setProperty("--i", Math.max(0, APP.indexOf(st.state)));
+      $(".aps").style.opacity = st ? "" : ".4";
+      if (st && Date.now() > pend) mode = st.state;
+      sg.sync(hass);
+      paintApp(hass); paintIdle(); // paintIdle: back from the Start After list
       if (hasBL && !bDrag) { bAuto = hass.states[bl]?.state !== "Manual"; bPaint(); bShow(+hass.states[bn]?.state || 50); }
     } };
+  },
+
+  /* Settings › Start After (v4.22): a checked list, like Auto-Lock. Choosing stays on the page (iOS); Back returns. */
+  idle() {
+    const el = document.createElement("div");
+    el.innerHTML = `<div class="group">${IDLE_OPTS.map(([v]) => `<button class="row btn sel-row" data-v="${v}" role="radio"><span class="lbl">${idleLabel(v)}</span><ha-icon class="chk" icon="mdi:check"></ha-icon></button>`).join("")}</div>`;
+    const paint = () => el.querySelectorAll("[data-v]").forEach((b) => { const on = +b.dataset.v === Prefs.get("idle"); b.classList.toggle("sel", on); b.setAttribute("aria-checked", String(on)); });
+    el.querySelectorAll("[data-v]").forEach((b) => b.addEventListener("click", () => { haptic(); Prefs.set("idle", +b.dataset.v); paint(); }));
+    paint();
+    return { title: "Start After", wide: innerWidth >= 960 ? 920 : 0, el, sync() { paint(); } };
   },
 
   /* Weather: the detail behind the main-page weather widget (HIG Widgets: tapping opens the app at the relevant place;
@@ -1349,12 +1433,13 @@ const Sheet = {
     document.body.appendChild(this.el);
     this.root = this.el.attachShadow({ mode: "open" });
     this.root.innerHTML = `<style>${SHEET_CSS}</style><div class="dim"></div>
-      <div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>
-        <header><button class="lead press" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button><div class="ttl"></div><div></div></header>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sh-ttl"><button class="grab" aria-label="Close"></button>
+        <header><button class="lead press" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button><div class="ttl" id="sh-ttl"></div><div></div></header>
         <div class="pages"></div></div>`;
     const $ = (s) => this.root.querySelector(s);
-    this.root.addEventListener("click", (e) => { if (Date.now() - (this._openAt || 0) < 400) { e.stopPropagation(); e.preventDefault(); } }, true); // v4.14.1: no tap-through on open
+    this.root.addEventListener("click", (e) => { if (Date.now() - (this._openAt || 0) < 400 || Date.now() - (this._bodyDragAt || 0) < 350) { e.stopPropagation(); e.preventDefault(); } }, true); // v4.14.1: no tap-through on open; v4.21.6: nor at the end of a body drag
     $(".dim").addEventListener("click", () => this.close());
+    $(".grab").addEventListener("click", (e) => { if (e.detail === 0 && this._fromTop()) { this._from = "pull"; this.close(); } }); // keyboard / switch access
     $(".lead").addEventListener("click", () => { haptic(); this.stack.length > 1 ? this.back() : this.close(); });
     addEventListener("keydown", (e) => { if (e.key === "Escape" && this.isOpen) this.close(); });
     addEventListener("resize", () => this.isOpen && this._fit()); // rotation: the clamp is the window height
@@ -1362,11 +1447,13 @@ const Sheet = {
     const sh = $(".sheet"), hd = $("header");
     let y0 = null, samples = [];
     const dragTarget = (e) => !e.target.closest("button");
-    const onDown = (e) => { if (!dragTarget(e)) return; y0 = e.clientY; samples = [[e.timeStamp, 0]]; hd.setPointerCapture(e.pointerId); sh.classList.add("drag"); };
+    let fromGrab = false;
+    const onDown = (e) => { fromGrab = e.currentTarget === $(".grab"); if (!fromGrab && !dragTarget(e)) return; y0 = e.clientY; samples = [[e.timeStamp, 0]]; hd.setPointerCapture(e.pointerId); sh.classList.add("drag"); };
     hd.addEventListener("pointerdown", onDown); $(".grab").addEventListener("pointerdown", onDown);
     hd.addEventListener("pointermove", (e) => {
       if (y0 == null) return;
-      const dy = e.clientY - y0, v = dy > 0 ? dy : dy / 6; // rubber-band upwards
+      const fromTop = this._from === "top" || this._from === "pull"; // v4.21.4: a sheet that dropped from the top goes back up the same way
+      const dy = e.clientY - y0, v = dy > 0 || fromTop ? dy : dy / 6; // rubber-band upwards (except for a top sheet)
       sh.style.setProperty("--dy", `${v}px`); $(".dim").style.opacity = String(clamp(1 - dy / 600, 0.3, 1));
       samples.push([e.timeStamp, dy]); if (samples.length > 5) samples.shift();
     });
@@ -1374,9 +1461,53 @@ const Sheet = {
       if (y0 == null) return;
       const dy = e.clientY - y0, [t0, d0] = samples[0], vel = (dy - d0) / Math.max(1, e.timeStamp - t0);
       y0 = null; sh.classList.remove("drag"); $(".dim").style.opacity = "";
-      if (dy > 140 || (vel > 0.5 && dy > 20)) this.close(true); else sh.style.setProperty("--dy", "0px");
+      const fromTop = this._from === "top" || this._from === "pull";
+      if (fromGrab && fromTop && Math.abs(dy) < 8 && e.type === "pointerup") { haptic(); this._from = "pull"; this.close(); return; } // v4.22.4: tapping the grabber closes a top sheet (a non-drag way out, WCAG 2.5.7)
+      if (dy > 140 || (vel > 0.5 && dy > 20)) this.close(true);
+      else if (fromTop && (dy < -48 || (vel < -0.3 && dy < -12))) { this._from = "pull"; this.close(); } // slides off the top (the header is near the top: little room, so a short push)
+      else sh.style.setProperty("--dy", "0px");
     };
     hd.addEventListener("pointerup", up); hd.addEventListener("pointercancel", up);
+    // v4.21.6 a sheet that dropped from the top goes back up from anywhere on it (Notification Center): an upward drag on the
+    // body follows the finger 1:1 once it passes 10 px; release like the header (48 px or a flick). Not ours: starts on the header
+    // (it has its own drag), on a slider, sideways moves, downward moves, or a page that still has content below to scroll to
+    // (then the page scrolls and only the header dismisses). _topTouch() turns the page's touch-action off when it cannot scroll,
+    // so the WebView never claims the move as a pan.
+    let b = null;
+    sh.addEventListener("pointerdown", (e) => {
+      b = null;
+      if (!this._fromTop() || e.button > 0 || e.target.closest("header, .grab, .sld, .kel, .wheel, .hscroll")) return;
+      b = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false, s: [] };
+    });
+    sh.addEventListener("pointermove", (e) => {
+      if (!b || e.pointerId !== b.id) return;
+      const dx = e.clientX - b.x, dy0 = e.clientY - b.y;
+      if (!b.on) {
+        if ((Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy0)) || dy0 > 12) { b = null; return; }
+        if (dy0 > -10) return;
+        const pg = this.stack[this.stack.length - 1]?.node;
+        if (pg && pg.scrollTop + pg.clientHeight < pg.scrollHeight - 1) { b = null; return; }
+        b.on = true; b.y = e.clientY; sh.setPointerCapture(e.pointerId); sh.classList.add("drag");
+      }
+      const dy = e.clientY - b.y, v = dy < 0 ? dy : dy / 6;
+      sh.style.setProperty("--dy", `${v}px`); $(".dim").style.opacity = String(clamp(1 + dy / 600, 0.3, 1));
+      b.s.push([e.timeStamp, dy]); if (b.s.length > 5) b.s.shift();
+    });
+    const bodyUp = (e) => {
+      if (!b || e.pointerId !== b.id) return;
+      const on = b.on, s0 = b.s[0] || [e.timeStamp, 0], dy = e.clientY - b.y, vel = (dy - s0[1]) / Math.max(1, e.timeStamp - s0[0]);
+      b = null; if (!on) return;
+      this._bodyDragAt = Date.now(); sh.classList.remove("drag"); $(".dim").style.opacity = "";
+      if (e.type !== "pointercancel" && (dy < -48 || (vel < -0.3 && dy < -12))) { this._from = "pull"; this.close(); }
+      else sh.style.setProperty("--dy", "0px");
+    };
+    sh.addEventListener("pointerup", bodyUp); sh.addEventListener("pointercancel", bodyUp);
+  },
+  _fromTop() { return this.isOpen && (this._from === "top" || this._from === "pull"); },
+  _topTouch() { // v4.21.6: on a top sheet, a page that fits has no pan at all, so upward drags reach the body-drag handler
+    const top = this.stack[this.stack.length - 1]; if (!top) return;
+    const fits = top.node.scrollHeight <= top.node.clientHeight + 1;
+    top.node.style.touchAction = (this._from === "top" || this._from === "pull") && fits ? "none" : "";
   },
   /* A page = .page (the scroller / transition node, pg.node) > .pc (normal flow, measured) > the renderer's element (pg.el). */
   _make(page) {
@@ -1395,39 +1526,75 @@ const Sheet = {
     const deep = this.stack.length > 1;
     $(".lead ha-icon").setAttribute("icon", deep ? "mdi:chevron-left" : "mdi:close");
     $(".lead").setAttribute("aria-label", deep ? "Back" : "Close");
+    // v4.22.2: a sheet you swipe down from the top edge is closed the same way (swipe up, or the dim): no ✕, which would suggest a button-only modal. Back stays on pushed pages.
+    $(".lead").style.visibility = !deep && (this._from === "top" || this._from === "pull") ? "hidden" : "";
   },
   /* Sheets size to their content (HIG Sheets: a size appropriate for the content): header + page content + page padding,
      clamped to the window minus 24 px margins; beyond that the page scrolls. Height animates (spring-smooth) on push/back and
      when content changes while open, but not during the zoom-in (`nh`). */
   _fit() {
     const top = this.stack[this.stack.length - 1]; if (!top || !this.root) return;
+    requestAnimationFrame(() => this._topTouch());
     const sh = this.root.querySelector(".sheet"), cs = getComputedStyle(top.node);
     const want = Math.min(Math.ceil(this.root.querySelector("header").offsetHeight + top.pc.offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)), innerHeight - 48);
     if (Math.abs(want - (this._h || 0)) < 1) return;
     this._h = want; sh.style.setProperty("--sh-h", `${want}px`);
   },
-  open(page, rect, from) { // from = "top": drop down from above (v4.18.3, Settings) instead of zooming out of rect
+  open(page, rect, from, held) { // from = "top": drop down from above (v4.18.3, Settings) instead of zooming out of rect; held: see pull()
     if (!Panel.hass) return;
     this.ensure();
     const $ = (s) => this.root.querySelector(s), sh = $(".sheet"), pages = $(".pages");
     this.stack.forEach((p) => this._kill(p));
     pages.innerHTML = "";
     const pg = this._make(page);
-    this.stack = [pg]; pages.appendChild(pg.node); this._chrome(); pg.sync(Panel.hass);
     this.origin = rect || null; this._from = from || null; this._openAt = Date.now();
+    sh.classList.toggle("top", from === "top");
+    this.stack = [pg]; pages.appendChild(pg.node); this._chrome(); pg.sync(Panel.hass);
     // zoom out of the source element: start at its centre and roughly its width
     sh.classList.add("drag", "nh");
     this._toOrigin();
     this._h = 0; this._fit();
     sh.getBoundingClientRect();
-    sh.classList.remove("drag");
     clearTimeout(this._nh); this._nh = setTimeout(() => sh.classList.remove("nh"), 700);
     Ambient.kick();
+    if (held) return;
+    sh.classList.remove("drag");
     requestAnimationFrame(() => { sh.style.setProperty("--dy", "0px"); this.el.classList.add("open"); });
+  },
+  /* v4.21 pull down from the top edge (Control Center / Notification Center): the sheet starts just above the screen and its
+     bottom edge follows the finger 1:1 (rubber band past its resting place); the dim fades in with it. On release, the
+     distance or a downward flick decides: settle open (sheet spring) or slide back up. Returns { move(dy), end(vel) }. */
+  pull(page) {
+    if (!Panel.hass) return null;
+    this.open(page, null, "top", true);
+    const sh = this.root.querySelector(".sheet"), dim = this.root.querySelector(".dim");
+    const hide = () => (innerHeight + sh.offsetHeight) / 2 + 16; // centred sheet -> fully above the screen (live: the page may still be growing)
+    let d = 0;
+    const set = (dy) => {
+      d = dy; let off = dy - hide(); if (off > 0) off = off / 5;
+      sh.style.setProperty("--dy", `${off}px`); dim.style.opacity = String(clamp(dy / hide(), 0, 1));
+    };
+    dim.style.transition = "none"; set(0); sh.getBoundingClientRect();
+    this.el.classList.add("open");
+    // the page can still grow for a few frames (icons, sections arriving): re-anchor every frame, not only on moves,
+    // so the bottom edge stays under a resting finger
+    let raf = 0; const tick = () => { set(d); raf = requestAnimationFrame(tick); }; raf = requestAnimationFrame(tick);
+    return {
+      move: set,
+      end: (vel) => {
+        cancelAnimationFrame(raf); set(d);
+        sh.classList.remove("drag"); dim.style.transition = ""; dim.style.opacity = "";
+        // v4.21.4 the last movement decides (Control Center): moving up = back up, moving down = open; a resting finger = how far it came
+        const open = vel < -0.15 ? false : vel > 0.15 ? true : d > hide() * 0.4;
+        if (open) { haptic(); this._openAt = Date.now(); sh.style.setProperty("--dy", "0px"); return true; }
+        this._from = "pull"; this.close(); return false; // slides back up (_toOrigin "pull")
+      },
+    };
   },
   _toOrigin(swipe) {
     const sh = this.root.querySelector(".sheet"), r = this.origin;
     if (swipe) { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", `${innerHeight}px`); sh.style.setProperty("--os", "1"); return; }
+    if (this._from === "pull") { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", `${-(innerHeight + sh.offsetHeight) / 2 - 16}px`); sh.style.setProperty("--os", "1"); return; }
     if (this._from === "top" && !REDUCED) { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", "-72px"); sh.style.setProperty("--os", ".97"); return; }
     if (r && !REDUCED) {
       sh.style.setProperty("--ox", `${r.left + r.width / 2 - innerWidth / 2}px`); sh.style.setProperty("--oy", `${r.top + r.height / 2 - innerHeight / 2}px`);
@@ -1459,6 +1626,56 @@ const Sheet = {
   sync() { if (this.isOpen && Panel.hass) this.stack.forEach((p) => p.sync(Panel.hass)); },
 };
 
+
+/* ---------- top edge (v4.21): swipe down = Settings, swipe down again = the One UI notification shade ----------
+   Android never sees an edge swipe here (framework overlay, device/magisk-panel-noedgeswipe: no status bar or taskbar
+   over the kiosk), so the page owns the top edge, like iPadOS (Control Center from the top). A transparent 22 px strip
+   (the old status-bar height, 36 px / 1.5) above the page and sheets, below the idle face (a touch there still wakes it)
+   and alerts, catches the swipe; touch-action:none so the WebView never turns it into a pan.
+   - No sheet, or another sheet: Settings follows the finger (Sheet.pull); release decides.
+   - Settings already open: a second swipe (40 px) closes it and asks HA (script.panel_open_shade) to pull the shade down
+     (root watcher, device/panel-events.sh). Reduce Motion: Settings simply drops in once the swipe passes 12 px. */
+const EdgePull = {
+  el: null, page: { type: "settings" },
+  ensure(page) {
+    if (page) this.page = page;
+    if (this.el) return;
+    const el = this.el = document.createElement("panel-edge");
+    el.style.cssText = "position:fixed;left:0;right:0;top:0;height:22px;z-index:10;touch-action:none;-webkit-tap-highlight-color:transparent";
+    document.body.prepend(el); // before the idle face (also z-index 10) so the face stays on top of the strip
+    let g = null;
+    el.addEventListener("pointerdown", (e) => {
+      if (g || e.button > 0 || Alert.isOpen) return;
+      el.setPointerCapture(e.pointerId); e.preventDefault();
+      g = { id: e.pointerId, y: e.clientY, x: e.clientX, s: [[e.timeStamp, 0]], c: null, mode: null };
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!g || e.pointerId !== g.id) return;
+      const dy = e.clientY - g.y, dx = e.clientX - g.x;
+      g.s.push([e.timeStamp, dy]); if (g.s.length > 5) g.s.shift();
+      if (!g.mode) {
+        if (dy < 12 || Math.abs(dx) > dy) return;
+        const set = Sheet.isOpen && Sheet.stack[0]?.page?.type === "settings";
+        g.mode = set ? "shade" : REDUCED ? "done" : "pull";
+        if (g.mode === "pull") { g.c = Sheet.pull(this.page); if (!g.c) g.mode = "done"; }
+        else if (g.mode === "done") Sheet.open(this.page, null, "top");
+      }
+      if (g.mode === "pull") g.c.move(dy);
+      else if (g.mode === "shade" && dy > 40) { g.mode = "done"; this.shade(); }
+    });
+    const up = (e) => {
+      if (!g || e.pointerId !== g.id) return;
+      const [t0, d0] = g.s[0], dy = e.clientY - g.y, vel = (dy - d0) / Math.max(1, e.timeStamp - t0);
+      if (g.mode === "pull") g.c.end(e.type === "pointercancel" ? 0 : vel);
+      g = null;
+    };
+    el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  },
+  shade() {
+    haptic(); Sheet.close();
+    Promise.resolve(Panel.hass?.callService("script", "panel_open_shade", {}, undefined, false)).catch((e) => console.warn("panel: open shade", e));
+  },
+};
 
 /* ---------- battery (Phase 4d): glyph, low-battery alert, charging pill, Low Power ---------- */
 // Entities come from packages/battery.yaml. Override per dashboard with `battery:` on the ambient card.
@@ -1589,61 +1806,6 @@ const Alert = {
 };
 
 /* Charging confirmation: a Dynamic Island-style black capsule that springs open at the top centre, holds ~3 s, and closes. */
-/* ---------- More menu (v4.9): the ⋯ beside the date is a pull-down menu, as HIG's More button (ellipsis.circle) ----------
-   Items: Show Idle Screen Now, Dim at Night (✓), Auto-Brightness (✓, only with the backlight helpers), then Settings… .
-   iOS menu anatomy: material panel anchored under the button, grows from its corner; checkmark leading, icon trailing; tap outside closes. */
-const Menu = {
-  el: null, root: null,
-  get isOpen() { return !!this.el?.classList.contains("on"); },
-  ensure() {
-    if (this.el) return;
-    this.el = document.createElement("panel-menu-host");
-    document.body.appendChild(this.el);
-    this.root = this.el.attachShadow({ mode: "open" });
-    this.root.innerHTML = `<style>
-      :host { position:fixed; inset:0; z-index: 13; pointer-events:none; visibility:hidden; transition: visibility 0s .25s;
-              font-family: var(--panel-font, Inter, system-ui, sans-serif); -webkit-font-smoothing: antialiased; color: var(--panel-sheet-fg, #fff); }
-      :host(.on) { pointer-events:auto; visibility:visible; transition:none; }
-      ${BASE}
-      .mn { position:absolute; width: 290px; box-sizing:border-box; padding: 6px 0; border-radius: 22px; overflow:hidden;
-            background: var(--panel-sheet-bg, rgba(30,30,34,.74)); backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
-            box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), 0 24px 70px rgba(0,0,0,.32);
-            /* v4.18.2: drops straight down from under the button (a blind opening from its top edge + a short slide), not a scale from the corner */
-            opacity:0; transform: translateY(calc(-14px * var(--dir, 1))); clip-path: var(--c0, inset(0 0 100% 0 round 22px));
-            transition: transform .2s var(--ease-out), opacity .18s var(--ease-out) .04s, clip-path .2s var(--ease-out); }
-      :host(.on) .mn { opacity:1; transform:none; clip-path: inset(0 0 0 0 round 22px);
-            transition: transform var(--dur-sheet, .5s) var(--spring-sheet, cubic-bezier(.32,.72,0,1)), opacity .12s var(--ease-out), clip-path .34s cubic-bezier(.2,.8,.2,1); }
-      .it { display:grid; grid-template-columns: 30px 1fr 28px; align-items:center; width:100%; min-height: 50px; padding: 0 18px 0 12px; box-sizing:border-box;
-            font-size: 17px; font-weight: 500; text-align:left; color: inherit; background: transparent; border:0; -webkit-tap-highlight-color: transparent; }
-      .it:active { background: var(--panel-sheet-fill, rgba(118,118,128,.24)); }
-      .it .ck { visibility:hidden; --mdc-icon-size: 20px; }
-      .it.on .ck { visibility:visible; }
-      .it .ic { --mdc-icon-size: 22px; justify-self:end; opacity:.9; }
-      .sep { height: 7px; background: var(--panel-sheet-sep, rgba(84,84,88,.35)); opacity:.5; margin: 6px 0; }
-      @media (prefers-reduced-motion: reduce) { .mn, :host(.on) .mn { transform:none; clip-path:none; transition: opacity .2s ease; } }
-      @media (prefers-reduced-transparency: reduce) { .mn { background: var(--panel-sheet-solid, #1c1c1e); backdrop-filter:none; -webkit-backdrop-filter:none; } }
-    </style><div class="mn" role="menu"></div>`;
-    this.el.addEventListener("pointerdown", (e) => { if (!e.composedPath().some((n) => n.classList?.contains("mn"))) { e.preventDefault(); this.close(); } });
-  },
-  /* items: [{ label, icon, on (bool|undefined = not a toggle), run }] or "sep" */
-  open(rect, items) {
-    this.ensure();
-    const mn = this.root.querySelector(".mn");
-    mn.innerHTML = items.map((it, i) => it === "sep" ? `<div class="sep" role="separator"></div>` :
-      `<button class="it${it.on ? " on" : ""}" data-i="${i}" role="${it.on === undefined ? "menuitem" : "menuitemcheckbox"}"${it.on === undefined ? "" : ` aria-checked="${!!it.on}"`}>
-        <ha-icon class="ck" icon="mdi:check"></ha-icon><span>${it.label}</span><ha-icon class="ic" icon="${it.icon}"></ha-icon></button>`).join("");
-    mn.querySelectorAll(".it").forEach((b) => b.addEventListener("click", () => { haptic(); const it = items[+b.dataset.i]; this.close(); setTimeout(() => it.run(rect), 120); }));
-    // anchored under the button, right edges aligned (the button sits at the right of its row); kept on screen
-    const w = 290, left = clamp(rect.right - w, 12, innerWidth - w - 12);
-    const h = mn.offsetHeight, up = rect.bottom + 10 + h > innerHeight - 12; // v4.12: grow upward from a low button
-    mn.style.left = `${left}px`; mn.style.top = `${up ? Math.max(12, rect.top - 10 - h) : rect.bottom + 10}px`;
-    mn.style.setProperty("--dir", up ? "-1" : "1"); mn.style.setProperty("--c0", up ? "inset(100% 0 0 0 round 22px)" : "inset(0 0 100% 0 round 22px)"); // opening upward: rises from its bottom edge
-    this.el.classList.remove("on"); this.el.getBoundingClientRect();
-    requestAnimationFrame(() => this.el.classList.add("on"));
-  },
-  close() { this.el?.classList.remove("on"); },
-};
-
 const Island = {
   el: null, root: null, t: null,
   ensure() {
@@ -1766,20 +1928,15 @@ class PanelHeroCard extends PanelBase {
   _build() {
     this._root.innerHTML = `<style>${HOST}
       .wrap { height:100%; display:flex; flex-direction:column; padding: 0 0 6px; box-sizing:border-box; text-shadow: 0 1px 14px var(--wall-shadow, rgba(0,0,0,.1)); }
-      /* Lock Screen composition (v4.4): date and clock centred in the column; the battery + ⋯ cluster sits in the right-hand third */
+      /* Lock Screen composition (v4.4): date and clock centred in the column; the battery status sits in the right-hand third */
       .top { display:grid; grid-template-columns: 1fr auto 1fr; align-items:center; height: 48px; }
       .date { grid-column: 2; font-size: 24px; font-weight: 600; letter-spacing: -.4px; white-space:nowrap; text-align:center; }
-      /* quiet circular button, same shape as the sheet's Close button (no backdrop-filter: keeps the main page at 4 glass layers) */
-      .opt { width: 44px; height: 44px; border-radius: 22px; display:flex; align-items:center; justify-content:center; background: var(--wall-fill, rgba(255,255,255,.14)); }
-      .opt::after { content:""; position:absolute; inset:-6px; } /* 56 px hit area */
-      .opt { position:relative; }
       .rt { grid-column: 3; justify-self:end; display:flex; align-items:center; gap: 10px; }
       .bst { display:flex; align-items:center; gap: 8px; font-size: 18px; font-weight: 600; opacity:0; transform: scale(.88); transform-origin: 100% 50%;
              transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
       .bst.on { opacity: .92; transform:none; }
       .bst .bat { font-size: 19px; }
       ${BATT_CSS}
-      .opt ha-icon { --mdc-icon-size: 24px; }
       .time { font-size: 228px; font-weight: 250; letter-spacing: -11px; line-height: .9; margin: 10px 11px 0 0; justify-content:center; user-select:none; -webkit-user-select:none;
               text-shadow: 0 4px 24px var(--wall-shadow, rgba(0,0,0,.10)); display:flex; }
       .time .dg { display:inline-block; transition: transform var(--dur-smooth) var(--spring-smooth), opacity .35s var(--ease-out); }
@@ -1794,27 +1951,14 @@ class PanelHeroCard extends PanelBase {
       .wd .muted { font-weight: 500; font-size: 17px; }
     </style>
     <div class="wrap">
-      <div class="top"><div class="date"></div><div class="rt"><div class="bst" aria-hidden="true">${battGlyph()}</div>
-        <button class="opt press" aria-label="More" aria-haspopup="menu"><ha-icon icon="mdi:dots-horizontal"></ha-icon></button></div></div>
+      <div class="top"><div class="date"></div><div class="rt"><div class="bst" aria-hidden="true">${battGlyph()}</div></div></div>
       <div class="time" role="timer"><span class="hh"></span><span class="colon">:</span><span class="mm"></span></div>
       <div class="wx${this._config.weather ? "" : " off"}"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
     </div>`;
     const $ = (s) => this._root.querySelector(s);
-    const settings = (r) => Sheet.open({ type: "settings", appearance: this._config.appearance, more: this._config.more }, r, "top"); // v4.18.3: drops down from the top
-    // v4.9: ⋯ is HIG's More button: a pull-down menu with the quick actions, then Settings… (long-press on the clock still opens Settings directly)
-    $(".opt").addEventListener("click", () => {
-      haptic();
-      const h = this._hass, bl = "input_select.panel_backlight_override", hasBL = !!(h?.states[bl] && h?.states["input_number.panel_backlight_pct"]);
-      Menu.open($(".opt").getBoundingClientRect(), [
-        { label: "Show Idle Screen Now", icon: "mdi:clock-outline", run: () => Ambient.show(true) },
-"sep",
-        { label: "Dim at Night", icon: "mdi:weather-night", on: !!Prefs.get("nightDim"), run: () => Prefs.set("nightDim", !Prefs.get("nightDim")) },
-        ...(hasBL ? [{ label: "Auto-Brightness", icon: "mdi:brightness-auto", on: h.states[bl].state !== "Manual",
-          run: () => h.callService("input_select", "select_option", { entity_id: bl, option: h.states[bl].state === "Manual" ? "Schedule" : "Manual" }) }] : []),
-        "sep",
-        { label: "Settings", icon: "mdi:cog-outline", run: settings },
-      ]);
-    });
+    const page = { type: "settings", appearance: this._config.appearance, more: this._config.more };
+    const settings = (r) => Sheet.open(page, r, "top"); // v4.18.3: drops down from the top
+    EdgePull.ensure(page); // v4.21: swipe down from the top edge
     bindPress($(".time"), { onLong: settings, longMs: 600 });
     const w = this._config.weather;
     if (w) this._ud = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._update(); });
@@ -1992,10 +2136,11 @@ class PanelForecastCard extends PanelBase {
   }
 }
 
-/* ---------- lights section: "Lights ›" header opens the Lights sheet; lamp tiles ---------- */
+/* ---------- lights section: "Lights · N On" label + lamp tiles (tap = toggle, drag = brightness, hold = controls). Scenes are in Settings (v4.22.3) ---------- */
 class PanelLightsCard extends PanelBase {
   _build() {
     const L = this._config.lights || [];
+    LIGHTS.scenes = this._config.scenes || []; // v4.22.3: the scenes live in Settings
     this._root.innerHTML = `<style>${HOST}${GLASS}${TILE_CSS}
       .wrap { height:100%; display:flex; flex-direction:column; gap: 10px; }
       .hd { display:flex; align-items:center; gap: 4px; height: 44px; padding: 0 6px; align-self:flex-start; border-radius: 22px; }
@@ -2005,11 +2150,10 @@ class PanelLightsCard extends PanelBase {
       .grid { flex: 0 0 auto; display:grid; grid-template-columns: repeat(${Math.min(L.length, this._config.columns || 2)}, 1fr); gap: 27px; } /* v4.8.6: = the visible column gutter (grid-gap 18 + layout-card card margins ~ 27 px), so the tile split matches the page rhythm */
       .lamp { height: var(--tile-h, 104px); } /* v4.7: fixed size, never stretched (Home tiles). v4.14: 136 -> 104 (the lights row 190 -> 158) so Now Playing can stack the song under the art */
     </style>
-    <div class="wrap"><button class="hd press" aria-label="Lights and scenes"><span class="t">Lights</span><ha-icon icon="mdi:chevron-right"></ha-icon><span class="s muted"></span></button>
+    <div class="wrap"><div class="hd"><span class="t">Lights</span><span class="s muted"></span></div>
       <div class="grid"></div></div>`;
     const $ = (s) => this._root.querySelector(s);
-    const openAll = (r) => Sheet.open({ type: "lights", lights: L, scenes: this._config.scenes || [] }, r);
-    $(".hd").addEventListener("click", () => { haptic(); openAll($(".hd").getBoundingClientRect()); });
+    // v4.22.3: the header is a plain label. Scenes moved to Settings, so a Lights sheet would only repeat these tiles (Pages.lights stays for the URL/config).
     this._tiles = L.map((l) => lampTile(l, { onOpen: (r) => Sheet.open({ type: "light", ...l }, r) }));
     this._tiles.forEach((t) => $(".grid").appendChild(t));
   }
@@ -2726,7 +2870,9 @@ const Ambient = {
   period() { const H = new Date().getHours(); return H >= 22 || H < 5 ? "night" : H < 10 ? "morning" : H < 17 ? "day" : "evening"; },
   show(force) {
     // v4.9.1: "shown" without the .on class (a paint that threw, or a hide cut short) must not block the next show
-    if ((this.shown && this.el?.classList.contains("on")) || !this.el || ((Sheet.isOpen || Alert.isOpen || Menu.isOpen) && !force)) { this.kick(); return; }
+    if ((this.shown && this.el?.classList.contains("on")) || !this.el || (Alert.isOpen && !force)) { this.kick(); return; }
+    // v4.22.4: a sheet left untouched for the whole idle delay closes first (a wall panel must never keep a dimmed sheet up for hours)
+    if (Sheet.isOpen && !force) { Sheet.close(); clearTimeout(this.timer); this.timer = setTimeout(() => this.show(), 500); return; }
     this.shown = true; try { this.paint(); } catch (e) { console.warn("panel: idle face paint", e); }
     this.el.classList.remove("leaving"); requestAnimationFrame(() => this.el.classList.add("on"));
   },
@@ -2786,7 +2932,7 @@ class PanelAmbientCard extends HTMLElement {
 
 for (const [n, c] of [["panel-hero-card", PanelHeroCard], ["panel-forecast-card", PanelForecastCard], ["panel-lights-card", PanelLightsCard],
   ["panel-media-card", PanelMediaCard], ["panel-ambient-card", PanelAmbientCard]]) customElements.get(n) || customElements.define(n, c);
-window.__panel = { Sheet, Menu, Ambient, VolHUD, Prefs, Veil, Battery, Alert, Island, Media, SP, npTint, version: PANEL_VERSION };
+window.__panel = { Sheet, EdgePull, Ambient, VolHUD, Prefs, Veil, Battery, Alert, Island, Media, SP, npTint, version: PANEL_VERSION };
 window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "panel-hero-card", name: "Panel: clock & weather" }, { type: "panel-forecast-card", name: "Panel: forecast" },
