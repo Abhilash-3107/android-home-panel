@@ -63,8 +63,23 @@ shell_command:
   # (tmp + mv) so the bridge never reads half a line.
   panel_bridge_write: >-
     /bin/sh -c 'umask 022 && mkdir -p /home/homeassistant/.panel && printf "%s\n" "$1" > "/home/homeassistant/.panel/$0.tmp" && mv -f "/home/homeassistant/.panel/$0.tmp" "/home/homeassistant/.panel/$0"'
-    {{ key if key in ['backlight', 'kiosk'] else 'invalid' }}
-    {{ value if (value | string) is match('^(auto|on|off|[0-9]{1,3})$') else 'invalid' }}
+    {{ key if key in ['backlight', 'kiosk', 'shade'] else 'invalid' }}
+    {{ value if (value | string) is match('^(auto|on|off|open|[0-9]{1,3})$') else 'invalid' }}
+
+# v4.21: the panel's second swipe from the top edge opens the One UI notification shade. The file is picked up
+# at once (inotify) by the root watcher /data/adb/ha/panel-events.sh, which runs `cmd statusbar expand-notifications`.
+# A script, so the non-admin kiosk user can call it.
+script:
+  panel_open_shade:
+    alias: "Panel: open the notification shade"
+    icon: mdi:arrow-collapse-down
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: shell_command.panel_bridge_write
+        data:
+          key: shade
+          value: open
 
 automation:
   - id: kiosk_panel_backlight

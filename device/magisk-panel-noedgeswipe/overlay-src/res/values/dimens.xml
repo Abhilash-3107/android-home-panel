@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AOSP default 24dp (36 px here). A swipe counts as an edge swipe when it starts at y <= this. -->
+    <dimen name="system_gestures_start_threshold">-1px</dimen>
+</resources>
