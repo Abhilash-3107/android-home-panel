@@ -50,6 +50,7 @@ Panel Light:
   panel-sheet-fill-2: "rgba(118, 118, 128, 0.2)"
   panel-sheet-sep: "rgba(60, 60, 67, 0.29)"
   panel-sheet-thumb: "#ffffff"
+  panel-sheet-tint: "#0066d6"   # v4.22 action rows: 5.3:1 on the group (iOS #007aff is 3.9:1)
   panel-sheet-solid: "#f2f2f7"
   ha-font-family-body: var(--panel-font)
   ha-font-family-heading: var(--panel-font)
@@ -128,6 +129,7 @@ Panel Dark:
   panel-sheet-fill-2: "rgba(118, 118, 128, 0.32)"
   panel-sheet-sep: "rgba(84, 84, 88, 0.6)"
   panel-sheet-thumb: "#636366"
+  panel-sheet-tint: "#409cff"   # v4.22 action rows: Apple's accessible dark blue, 5.0:1 on the group
   panel-sheet-solid: "#1c1c1e"
   ha-font-family-body: var(--panel-font)
   ha-font-family-heading: var(--panel-font)
