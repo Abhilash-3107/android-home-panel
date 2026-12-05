@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stand-in for framework-res.apk at build time (Debian's aapt 1 can't read Android 15's sparse tables).
+     Defines only the manifest attributes the overlay uses, with the real IDs (read from a stock overlay). -->
+<manifest package="android" />

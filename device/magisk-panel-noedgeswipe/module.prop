@@ -1,0 +1,6 @@
+id=panel-noedgeswipe
+name=Panel no edge swipe
+version=1
+versionCode=1
+author=android-home-panel
+description=Framework overlay (system_gestures_start_threshold=-1px): edge swipes never reveal the status bar or taskbar in the immersive kiosk. Switched by /data/adb/ha/panel-events.sh: on with the kiosk lock, off when it is off or /data/adb/ha/noedgeswipe.disable exists. Remove the module to restore stock.

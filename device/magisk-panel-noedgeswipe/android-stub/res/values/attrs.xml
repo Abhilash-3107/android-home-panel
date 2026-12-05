@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="hasCode" format="boolean" />
+    <attr name="priority" format="integer" />
+    <attr name="targetPackage" format="string" />
+    <attr name="minSdkVersion" format="integer|string" />
+    <attr name="versionCode" format="integer" />
+    <attr name="versionName" format="string" />
+    <attr name="targetSdkVersion" format="integer|string" />
+    <public type="attr" name="hasCode" id="0x0101000c" />
+    <public type="attr" name="priority" id="0x0101001c" />
+    <public type="attr" name="targetPackage" id="0x01010021" />
+    <public type="attr" name="minSdkVersion" id="0x0101020c" />
+    <public type="attr" name="versionCode" id="0x0101021b" />
+    <public type="attr" name="versionName" id="0x0101021c" />
+    <public type="attr" name="targetSdkVersion" id="0x01010270" />
+</resources>

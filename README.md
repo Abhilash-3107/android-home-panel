@@ -37,8 +37,9 @@ animations at the panel's own size.
   wheel and favourite colours.
 - **Now Playing back:** like, sleep timer, seek, shuffle / repeat, volume, Play On (Spotify Connect
   device picker), and the library with Add to Up Next.
-- **⋯ menu:** Show Idle Screen Now, Dim at Night, Auto-Brightness, Settings (appearance, idle delay,
-  brightness).
+- **Swipe down from the top edge:** Settings (appearance, brightness, idle delay, Dim at Night, Show
+  Idle Screen Now) follows the finger down, like Control Center. Swipe again for Android's notification
+  shade. Android's own status bar and taskbar never appear over the panel.
 
 **Ambient**
 - Idle face after 1/2/5 min, with a play/pause badge that works without waking the panel.
@@ -68,8 +69,10 @@ Galaxy Tab A9+ (rooted with Magisk)
 ├── Fully Kiosk Browser (free) ── auto-logs in as a non-admin "Panel" user via localhost
 └── root services (Magisk service.d)
       ├── panel-bridge.sh   backlight, kiosk watchdog, battery → HA
+      ├── panel-events.sh   instant HA → Android events (notification shade, edge-swipe overlay)
       ├── power-key.sh      power key actions
       └── volume-key.sh     volume keys → Spotify
+Magisk modules: panel-powerkey (key remap), panel-noedgeswipe (framework overlay: no system bars on edge swipes)
 ```
 
 - **Home Assistant runs on the tablet.** HA Core lives in a Debian arm64 chroot started at boot

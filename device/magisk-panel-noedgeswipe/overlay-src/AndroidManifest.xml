@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Runtime resource overlay on the framework: system_gestures_start_threshold = -1px, so no edge swipe
+     ever starts Android's "show transient system bars" gesture (status bar + taskbar stay hidden in the
+     immersive kiosk). Not static: toggle with `cmd overlay enable|disable com.panel.overlay.noedgeswipe`. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.panel.overlay.noedgeswipe" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35" />
+    <overlay android:targetPackage="android" android:priority="900" />
+    <application android:hasCode="false" />
+</manifest>
