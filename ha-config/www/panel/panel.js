@@ -6,6 +6,7 @@
  *         The ⋯ button and its menu are gone (everything in it is in Settings).
  *  custom:panel-forecast-card  weather widget: now (location, temp, glyph, AQI slot) + Today and the next 2 days with a "now" dot; tap = Weather sheet (hourly, 10 days)
  *  v4.13: compact Now Playing on the main page; tap = full player sheet (player + library). v4.12: Now Playing pared back to Apple Music: trio + volume + plain glyphs (library, route, ⋯); Like / Shuffle / Repeat / Sleep Timer in the ⋯ pull-down.
+ *  v4.23: Up Next rows are tappable (panel_spotify.play_from_queue).
  *  v4.11: Spotify — shuffle/repeat on the card, Like (Liked Songs), real Up Next + Add to Up Next (custom_components/panel_spotify), Sleep Timer (packages/sleep.yaml).
  *  v4.6: Now Playing — art-tinted card (artColor), seekable 4 px progress bar, shared slider anatomy (thin/medium/fat), Spotify sheet (playlists via browse_media),
  *        idle-face play/pause badge. See docs/research/media.md.
@@ -32,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.22.7";
+const PANEL_VERSION = "4.23";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -676,6 +677,11 @@ const SP = {
     else await Panel.hass.callService("media_player", "play_media", { entity_id: ent, media_content_id: it.id, media_content_type: it.type }, undefined, false);
     this.remember(it, /playlist|album/.test(it.type)); Media.refreshSoon(ent);
   },
+  /* v4.23 tap an Up Next row: panel_spotify.play_from_queue (restarts the playlist/album there, or skips to a song queued by hand). Throws on failure. */
+  async jump(ent, it, index) {
+    await SPX.call("play_from_queue", { uri: it.id, index });
+    Media.refreshSoon(ent);
+  },
   browse(entity, id, type) {
     return Panel.hass.connection.sendMessagePromise({ type: "media_player/browse_media", entity_id: entity, ...(id ? { media_content_id: id, media_content_type: type || id } : {}) })
       .then((r) => (r.children || []).map((c) => ({ title: c.title, id: c.media_content_id, type: c.media_content_type, thumb: c.thumbnail || "", can_play: !!c.can_play })));
@@ -1309,7 +1315,7 @@ const Pages = {
       const seq = ++qSeq;
       SPX.ask("queue").then((r) => {
         if (!alive || seq !== qSeq) return;
-        const items = r.queue || []; if (!items.length) empty(g, "Nothing up next."); else fill(g, items, false, "mdi:music-note");
+        const items = r.queue || []; if (!items.length) empty(g, "Nothing up next."); else fill(g, items, SPX.has("play_from_queue"), "mdi:music-note");
       }).catch((e) => { console.warn("panel: spotify queue", e); if (alive && seq === qSeq) { qKey = null; empty(g, "Couldn’t load Up Next. Try again in a moment."); } });
     };
     // play: select the last used device first when there is no session, then play_media; close the sheet and ask HA for a fresh state
@@ -1321,6 +1327,17 @@ const Pages = {
         if (alive && !p.stay) Sheet.close();
       } catch (e) { console.warn("panel: spotify play", e); if (alive) note("Open Spotify on a device, then try again."); }
       finally { busy = false; row?.classList.remove("busy"); }
+    };
+    // v4.23 jump to an Up Next row
+    const jump = async (it, i, row) => {
+      if (busy || !it) return; busy = true; haptic(); row?.classList.add("busy");
+      try {
+        await SP.jump(ent, it, i);
+        if (alive && !p.stay) Sheet.close();
+      } catch (e) {
+        console.warn("panel: spotify jump", e);
+        if (alive) { note(/not_in_queue/.test(e?.message || "") ? "That song isn’t up next anymore." : "Spotify couldn’t play that right now."); qKey = null; if (tab === 2) loadQueue(true); }
+      } finally { busy = false; row?.classList.remove("busy"); }
     };
     // v4.11 add to Up Next (Spotify adds it after anything already queued by hand, before the rest of the playlist/album)
     const enqueue = async (it, b) => {
@@ -1337,7 +1354,7 @@ const Pages = {
     };
     el.addEventListener("click", (e) => {
       const qa = e.target.closest(".qa"); if (qa) { const r = qa.closest(".spr"); enqueue(r?.parentElement?._items?.[+r.dataset.i], qa); return; }
-      const r = e.target.closest("button.spr"); if (r) { const g = r.parentElement; play(g._items?.[+r.dataset.i], r); return; }
+      const r = e.target.closest("button.spr"); if (r) { const g = r.parentElement, i = +r.dataset.i; if (realQ && g.classList.contains("upg")) jump(g._items?.[i], i, r); else play(g._items?.[i], r); return; }
       if (e.target.closest("[data-a=dev]")) { haptic(); Sheet.push({ type: "devices", entity: ent }); }
     });
     // Up Next without the queue service: the tracks after the current one in the context started from the panel; hidden with shuffle on, or when the track isn't found
@@ -2305,7 +2322,7 @@ class PanelMediaCard extends PanelBase {
     if (qk !== this._upKey) {
       this._upKey = qk;
       if (qk == null) sec("up", [], {});
-      else SPX.ask("queue").then((r) => { if (this._upKey === qk) sec("up", (r.queue || []).slice(0, 10), { icon: "mdi:music-note" }); })
+      else SPX.ask("queue").then((r) => { if (this._upKey === qk) sec("up", (r.queue || []).slice(0, 10), { tap: SPX.has("play_from_queue"), icon: "mdi:music-note" }); })
         .catch((e) => { console.warn("panel: card up next", e); if (this._upKey === qk) this._upKey = null; });
     }
     // Recently Played and Playlists (browse needs a session; the 5 min cache covers the gaps)
@@ -2343,6 +2360,12 @@ class PanelMediaCard extends PanelBase {
     }
     if (row.tagName !== "BUTTON" || this._libBusy) return;
     this._libBusy = true; haptic(); row.classList.add("busy");
+    if (row.closest("[data-k=up]")) { // v4.23 jump to an Up Next row
+      try { await SP.jump(ent, it, +row.dataset.i); this._root.querySelector(".lib").scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" }); }
+      catch (err) { console.warn("panel: card jump", err); this._libNote(/not_in_queue/.test(err?.message || "") ? "That song isn’t up next anymore." : "Spotify couldn’t play that right now."); this._upKey = undefined; this._update(); }
+      finally { this._libBusy = false; row.classList.remove("busy"); }
+      return;
+    }
     try { await SP.play(ent, it); this._root.querySelector(".lib").scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" }); }
     catch (err) { console.warn("panel: card play", err); this._libNote("Open Spotify on a device, then try again."); }
     finally { this._libBusy = false; row.classList.remove("busy"); }

@@ -13,6 +13,20 @@ add_to_queue:
       example: "spotify:track:3Y4rUyw7XBCK6hGHCOt6rp"
       selector:
         text:
+play_from_queue:
+  fields:
+    uri:
+      required: true
+      example: "spotify:track:3Y4rUyw7XBCK6hGHCOt6rp"
+      selector:
+        text:
+    index:
+      required: true
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 49
 library_status:
   fields:
     uri:
