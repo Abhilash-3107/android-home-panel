@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.24.2";
+const PANEL_VERSION = "4.24.3";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1283,8 +1283,19 @@ const Pages = {
         <button class="pw press"><ha-icon icon="mdi:power"></ha-icon><span></span></button>
       </div></div>`;
     const $ = (s) => el.querySelector(s), call = (svc, d) => IR.call("climate", svc, { entity_id: E, ...d });
-    let block = 0, drag = false, on = false, tCur = 24, tT = null;
-    const settle = () => { block = Date.now() + 2500; };
+    let block = 0, drag = false, on = false, tCur = 24, tT = null, rs = null, pg = null;
+    // v4.24.3: after a tap the sheet ignores HA for 2.5 s (no jumping back), then re-reads it. The board answers in well under a second,
+    // so that answer arrived inside the window, was skipped, and nothing repainted: turning the AC on left the sheet showing Off.
+    const settle = () => { block = Date.now() + 2500; clearTimeout(rs); rs = setTimeout(() => Panel.hass && pg.sync(Panel.hass), 2600); };
+    const paintOn = (mode) => { // everything that depends on power; also run optimistically by the power button
+      $(".pw").classList.toggle("on", on); $(".pw span").textContent = on ? "Turn Off" : "Turn On";
+      [".pill", ".tpm", ...el.querySelectorAll(".dg")].forEach((x) => (typeof x === "string" ? $(x) : x).classList.toggle("dim2", !on));
+      $(".og")?.classList.toggle("dim2", !on); $(".og")?.classList.toggle("soft", on && mode !== "cool"); // an option switches the AC to Cool
+      setSeg("am", on ? AC_MODES.findIndex((m) => m[0] === mode) : -1);
+      const ic = $(".pill ha-icon"), icon = AC_ICON[on ? mode : "off"] || AC_ICON.off; if (ic.getAttribute("icon") !== icon) ic.setAttribute("icon", icon);
+      const c = AC_TINT[mode]; $(".ird").style.setProperty("--lc", on && c ? c : "transparent");
+      showT(tCur);
+    };
     const setSeg = (cls, i) => { const g = $(`.${cls}`); if (!g) return; g.style.setProperty("--i", Math.max(i, 0)); g.classList.toggle("dis", i < 0); };
     const span = AC_T[1] - AC_T[0];
     const showT = (t) => { tCur = t; $(".pill .fl").style.transform = `scaleY(${(t - AC_T[0] + 1) / (span + 1)})`; $(".bv").textContent = on ? `${t}°` : "Off"; $(".pill").setAttribute("aria-valuenow", t); };
@@ -1297,26 +1308,21 @@ const Pages = {
     el.querySelectorAll("[data-d]").forEach((b) => b.addEventListener("click", () => { haptic(); settle(); showT(clamp(tCur + +b.dataset.d, AC_T[0], AC_T[1])); sendT(); }));
     const segs = [["am", AC_MODES, (v) => call("set_hvac_mode", { hvac_mode: v })], ["af", AC_FAN, (v) => call("set_fan_mode", { fan_mode: v })],
       ["as", AC_SWING, (v) => call("set_swing_mode", { swing_mode: v })], ["ao", AC_OPT.map((o) => [o]), (v) => IR.call("select", "select_option", { entity_id: p.option, option: v })]];
-    segs.forEach(([cls, L, fn]) => el.querySelectorAll(`.${cls} button`).forEach((b) => b.addEventListener("click", () => { haptic(); settle(); setSeg(cls, +b.dataset.i); fn(L[+b.dataset.i][0]); })));
+    segs.forEach(([cls, L, fn]) => el.querySelectorAll(`.${cls} button`).forEach((b) => b.addEventListener("click", () => { haptic(); settle(); setSeg(cls, +b.dataset.i); if (cls === "am") { on = true; paintOn(L[+b.dataset.i][0]); } fn(L[+b.dataset.i][0]); })));
     $("[data-a=timer]")?.addEventListener("click", () => { haptic(); Sheet.push({ type: "irtimer", entity: p.timer, wide: W }); });
-    $(".pw").addEventListener("click", () => { haptic(); settle(); on = !on; $(".pw").classList.toggle("on", on); IR.power(cfg, on); });
-    return { title: p.title || "Air Conditioner", el, wide: W, destroy() { clearTimeout(tT); }, sync(hass) {
+    $(".pw").addEventListener("click", () => { haptic(); settle(); on = !on; paintOn(IR.lastMode()); IR.power(cfg, on); });
+    return pg = { title: p.title || "Air Conditioner", el, wide: W, destroy() { clearTimeout(tT); clearTimeout(rs); }, sync(hass) {
       const st = hass.states[E]; if (!st) return;
       const a = st.attributes, idle = Date.now() > block, left = IR.left(hass, p.left);
       $(".sub").textContent = IR.bad(st) ? "No Response" : left ? `Turns off in ${left}` : "";
       if (!idle) return;
       on = IR.isOn(cfg, st); if (on) IR.lastMode(st.state);
-      IR.paint($(".ird"), cfg, st);
-      const ic = $(".pill ha-icon"), icon = AC_ICON[on ? st.state : "off"] || AC_ICON.off; if (ic.getAttribute("icon") !== icon) ic.setAttribute("icon", icon);
-      if (!drag && a.temperature != null) showT(Math.round(a.temperature)); else showT(tCur);
-      setSeg("am", on ? AC_MODES.findIndex((m) => m[0] === st.state) : -1);
+      if (!drag && a.temperature != null) tCur = Math.round(a.temperature);
+      paintOn(st.state);
       setSeg("af", AC_FAN.findIndex((m) => m[0] === a.fan_mode));
       setSeg("as", AC_SWING.findIndex((m) => m[0] === a.swing_mode));
       if (p.option) setSeg("ao", st.state === "cool" ? AC_OPT.indexOf(hass.states[p.option]?.state) : -1);
-      [".pill", ".tpm", ...el.querySelectorAll(".dg")].forEach((x) => (typeof x === "string" ? $(x) : x).classList.toggle("dim2", !on));
-      $(".og")?.classList.toggle("dim2", !on); $(".og")?.classList.toggle("soft", on && st.state !== "cool"); // an option switches the AC to Cool
       if (p.timer) $(".tv").textContent = timerLabel(hass.states[p.timer]?.state);
-      $(".pw").classList.toggle("on", on); $(".pw span").textContent = on ? "Turn Off" : "Turn On";
     } };
   },
 
@@ -1332,8 +1338,8 @@ const Pages = {
         <button class="pw press"><ha-icon icon="mdi:power"></ha-icon><span></span></button>
       </div></div>`;
     const $ = (s) => el.querySelector(s);
-    let block = 0, on = false, sp = 0;
-    const settle = () => { block = Date.now() + 2500; };
+    let block = 0, on = false, sp = 0, rs = null, pg = null;
+    const settle = () => { block = Date.now() + 2500; clearTimeout(rs); rs = setTimeout(() => Panel.hass && pg.sync(Panel.hass), 2600); }; // v4.24.3: re-read HA after the window
     const show = () => {
       $(".bv").textContent = on ? (sp ? `Speed ${sp}` : "On") : "Off";
       el.querySelectorAll("[data-n]").forEach((b) => { const x = on && +b.dataset.n <= sp; b.classList.toggle("on", x); b.setAttribute("aria-checked", String(on && +b.dataset.n === sp)); });
@@ -1343,7 +1349,7 @@ const Pages = {
     el.querySelectorAll("[data-b]").forEach((b) => b.addEventListener("click", () => { haptic(); b.classList.remove("ran"); void b.offsetWidth; b.classList.add("ran"); IR.call("button", "press", { entity_id: b.dataset.b }); }));
     $("[data-a=timer]")?.addEventListener("click", () => { haptic(); Sheet.push({ type: "irtimer", entity: p.timer }); });
     $(".pw").addEventListener("click", () => { haptic(); settle(); on = !on; show(); IR.power(cfg, on); });
-    return { title: p.title || "Fan", el, sync(hass) {
+    return pg = { title: p.title || "Fan", el, destroy() { clearTimeout(rs); }, sync(hass) {
       const st = hass.states[E]; if (!st) return;
       const left = IR.left(hass, p.left);
       $(".sub").textContent = IR.bad(st) ? "No Response" : left ? `Turns off in ${left}` : "";
