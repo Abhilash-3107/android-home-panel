@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.25.8";
+const PANEL_VERSION = "4.25.9";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2533,9 +2533,9 @@ const BT_CSS = `
   .bt.light .bar i:first-child { background: var(--card-strong, #fff); } .bt.light .bar i:last-child { flex: 100 0 0; }
   .bt.fan .bar i.f { background: var(--card-strong, #fff); }
   .bt.bar0 .bar, .bt.na .bar, .bt.sending .bar { opacity: 0; }
-  .tm { display:none; align-items:center; gap: 5px; margin-top: 6px; height: 16px; font-size: 14px; font-weight: 600; line-height: 16px; color: var(--bt-on-st, var(--card-fg-2)); }
+  .tm { display:none; align-items:center; gap: 5px; margin-top: 2px; height: 14px; font-size: 14px; font-weight: 600; line-height: 14px; color: var(--bt-on-st, var(--card-fg-2)); }
   .tm { white-space:nowrap; } .tm.on { display:flex; } .tm ha-icon { --mdc-icon-size: 14px; }
-  .bt.ac .tx { min-height: 64px; }
+  .bt.ac .tx { min-height: 58px; } /* v4.25.9: the timer row takes the bar's slot (10 + 6 px), so the AC's name and status sit on the same lines as the other tiles' */
 `;
 class PanelLightsCard extends PanelBase {
   _build() {
