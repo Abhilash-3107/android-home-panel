@@ -75,6 +75,7 @@ The remote sends one frame on **Set** (nothing while scrolling the time). Captur
 - The power-off and power-on frames carry an **empty timer block**, so switching the AC off and on (with the remote or the board) clears its own timer.
 - After a **power cut at the wall switch, the AC turns back on by itself** with its previous settings, so HA's "on" stays correct. No IR is involved, so the board can't see a power cut.
 - IR is one-way: the AC can't report its state or whether a timer is set.
+- Unknown: whether the AC's own timer survives a power cut. A 30 min timer set before the cut had not fired after 30 min, but another command was sent at minute 28, so the test is inconclusive. It doesn't matter for the board's own off-timers.
 
 ## Web page (ESPHome web server v3)
 Groups: **Air Conditioner**, **Ceiling Fan**, **System**.
