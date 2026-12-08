@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.24.1";
+const PANEL_VERSION = "4.24.2";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -56,6 +56,9 @@ const SPRINGS = { smooth: [0.5, 0], snappy: [0.35, 0.15], sheet: [0.5, 0.12], bo
   const st = document.createElement("style");
   st.id = "panel-global-style";
   st.textContent = `
+    /* v4.24.2: never Android's blue tap highlight or a long-press text selection (it painted a whole tile blue, like a mouse selection) */
+    html, body { -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    ::selection { background: transparent; }
     @font-face{font-family:"Inter";src:url("/local/panel/InterVariable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap;}
     /* v4.6 tokens: on-state (the Home "white tile"), system green / blue, and the two round-button tiers (secondary 44, primary 56) */
     :root{ ${vars} --spring: var(--spring-smooth); --ease-out: cubic-bezier(.22,1,.36,1); --ease-in: cubic-bezier(.4,0,1,1);
@@ -319,6 +322,8 @@ const GLASS = `
   addEventListener("pointerdown", () => ring(false), { capture: true, passive: true });
 }
 const BASE = `
+  :host, * { -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } /* v4.24.2: in every shadow root too */
+  ::selection { background: transparent; }
   :focus { outline: var(--panel-focus-ring, none); outline-offset: 2px; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; text-align: inherit; }
   .press { transition: transform var(--dur-snappy) var(--spring-snappy), background-color .35s var(--ease-out), color .35s var(--ease-out), opacity .35s var(--ease-out); }
