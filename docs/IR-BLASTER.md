@@ -7,7 +7,7 @@ Firmware: [`esphome/ir-blaster.yaml`](../esphome/ir-blaster.yaml). Built and wor
 |---|---|
 | Web page | http://192.168.68.111 (hostname `ir-blaster`, `ir-blaster.local`) |
 | Home Assistant | ESPHome integration, config entry "IR Blaster" (added 2026-12-08) |
-| Panel UI | **not yet**: the owner deferred it; the web page is the control surface for now |
+| Panel UI | v4.24: AC and Fan tiles in the main page's Bedroom row (tap = on/off, hold = sheet); see LOG.md Phase 24 |
 
 ## Hardware
 - ESP32-WROOM-32 38-pin DevKit (ESP32-D0WD-V3 rev 3.1, CP210x USB serial → `/dev/cu.usbserial-0001` on the Mac)
@@ -87,6 +87,5 @@ Groups: **Air Conditioner**, **Ceiling Fan**, **System**.
 `climate.ir_blaster_air_conditioner`, `fan.ir_blaster_fan`, `select.ir_blaster_ac_option`, `select.ir_blaster_ac_off_timer`, `select.ir_blaster_fan_off_timer`, `sensor.ir_blaster_ac_turns_off_in`, `sensor.ir_blaster_fan_turns_off_in`, `button.ir_blaster_fan_*`, `sensor.ir_blaster_wi_fi_signal`, `button.ir_blaster_restart`.
 
 ## Still to do
-1. Panel UI for the AC and the fan (placement on the main page is the owner's call; see the `panel-apple-design` skill's main-page rule).
-2. Secure the DuPont joints (hot glue or tape).
-3. Range: the LEDs are GPIO-driven (no transistor). If the AC ever misses commands from the storage unit, raise the AC LED on longer wires or add a transistor driver.
+1. Secure the DuPont joints (hot glue or tape).
+2. Range: the LEDs are GPIO-driven (no transistor). If the AC ever misses commands from the storage unit, raise the AC LED on longer wires or add a transistor driver.
