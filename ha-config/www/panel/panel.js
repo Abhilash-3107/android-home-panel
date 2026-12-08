@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.25.4";
+const PANEL_VERSION = "4.25.8";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -258,14 +258,15 @@ function bindSlider(el, { axis = "x", get, onInput, onCommit, throttle = 300, in
 
 /* whole-tile gesture (v4.5): tap = onTap, hold 450 ms = onLong, drag along the tile's long side = value 0..100 (Control Center style).
    Slop 10 px decides tap vs drag vs hold; the drag baseline is taken when the slop is crossed (no jump); a mostly perpendicular move cancels
-   (lets the sheet scroll); once dragging or held, the other gestures can't fire. Axis: vertical for tall tiles (fill rises from the bottom). */
-function bindTile(el, { onTap, onLong, get, onInput, onCommit, onCancel, disabled, throttle = 350, longMs = 450, slop = 10 }) {
+   (lets the sheet scroll); once dragging or held, the other gestures can't fire. Axis: vertical for tall tiles (fill rises from the bottom),
+   unless axis "x" / "y" is given (v4.25.8: the Bedroom lamp tiles drag sideways, along their horizontal level bar). */
+function bindTile(el, { onTap, onLong, get, onInput, onCommit, onCancel, disabled, throttle = 350, longMs = 450, slop = 10, axis }) {
   let st = "idle", id = null, x0 = 0, y0 = 0, p0 = 0, v0 = 0, v = 0, size = 1, tall = false, timer = null, last = 0;
   const reset = () => { clearTimeout(timer); st = "idle"; id = null; el.classList.remove("down", "drag"); };
   el.addEventListener("pointerdown", (e) => {
     if (st === "held") reset(); // a hold opened a sheet over the tile: its pointerup never arrived
     if (e.button > 0 || !e.isPrimary || st !== "idle" || disabled?.()) return;
-    st = "pending"; id = e.pointerId; x0 = e.clientX; y0 = e.clientY; tall = el.clientHeight > el.clientWidth * 1.15; el.classList.add("down");
+    st = "pending"; id = e.pointerId; x0 = e.clientX; y0 = e.clientY; tall = axis ? axis === "y" : el.clientHeight > el.clientWidth * 1.15; el.classList.add("down");
     timer = setTimeout(() => { if (st !== "pending") return; st = "held"; el.classList.remove("down"); haptic(); onLong?.(el.getBoundingClientRect()); }, longMs);
   });
   el.addEventListener("pointermove", (e) => {
@@ -548,7 +549,7 @@ function bedTile(cfg, { onOpen } = {}) {
   };
   if (kind === "light") {
     bindTile(el, {
-      onTap: tap, onLong: (r) => { if (!bad()) open(r); },
+      onTap: tap, onLong: (r) => { if (!bad()) open(r); }, axis: "x",
       get: () => shown,
       onInput: (v) => { dragging = true; const on = v >= BRI_OFF; el.classList.toggle("on", on); setBar(v); stEl.textContent = on ? `${v}%` : "Off"; },
       onCommit: (v, final) => { if (final) { dragging = false; block = Date.now() + 2500; pendingUntil = Date.now() + 2500; haptic(); if (v < BRI_OFF) stopMusic(); setBri(ent, v); } else if (v >= BRI_OFF) setBri(ent, v); },
@@ -898,11 +899,15 @@ const SHEET_CSS = `
            translate: -50% -50%; box-sizing:border-box; border-radius: 34px; overflow:hidden; display:flex; flex-direction:column;
            background: var(--sh-bg); backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
            box-shadow: inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 30px 80px rgba(0,0,0,.35);
-           opacity:0; transform: translate(var(--ox,0px), var(--oy,0px)) scale(var(--os,.9));
-           transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out), height var(--dur-smooth) var(--spring-smooth), width var(--dur-smooth) var(--spring-smooth); will-change: transform; }
+           opacity:0; transform: translate(var(--ox,0px), var(--oy,0px)) scale(var(--osx,.9), var(--osy,.9));
+           transition: transform var(--dur-sheet) var(--spring-sheet), opacity var(--op-t, .22s var(--ease-out)), height var(--dur-smooth) var(--spring-smooth), width var(--dur-smooth) var(--spring-smooth); will-change: transform; }
   :host(.open) .sheet { opacity:1; transform: translate(0, var(--dy, 0px)) scale(1); }
-  .sheet.nh { transition: transform var(--dur-sheet) var(--spring-sheet), opacity .22s var(--ease-out); } /* no height animation while the sheet is zooming in */
-  .sheet.drag { transition: none; } /* after .nh (v4.21.3): a finger-driven sheet must never animate; .nh used to win and every move sprang */
+  .sheet.nh { transition: transform var(--dur-sheet) var(--spring-sheet), opacity var(--op-t, .22s var(--ease-out)); } /* no height animation while the sheet is zooming in */
+  /* v4.25.4 zoom from a tile: the sheet starts on the tile's exact box (scale x/y apart) and its glass shows at once (--op-t);
+     the content, squashed while the box grows, fades in a beat later and out first on close (iOS zoom transition) */
+  .sheet > header, .sheet > .pages { transition: opacity .2s var(--ease-out) .1s; }
+  :host(:not(.open)) .sheet.zoom > header, :host(:not(.open)) .sheet.zoom > .pages { opacity:0; transition: opacity .1s linear; }
+  .sheet.drag, .sheet.drag > header, .sheet.drag > .pages { transition: none; } /* the zoom's start state applies instantly (content hidden before the glass shows) */ /* after .nh (v4.21.3): a finger-driven sheet must never animate; .nh used to win and every move sprang */
   .grab { position:absolute; top: 7px; left: 50%; width: 40px; height: 5px; margin-left:-20px; border-radius: 3px; background: var(--sh-fg-3); z-index: 1; }
   .grab::after { content:""; position:absolute; inset: -22px -40px; } /* a 48 px tall, 120 px wide handle (Material: grabber >= 48 dp) */
   .sheet:not(.top) .grab { display:none; } /* v4.22.6: a centred form sheet (opened from a card: lamp controls, Spotify, …) has no grabber on iPad; it closes with ✕ or the dim */
@@ -1900,8 +1905,8 @@ const Sheet = {
     this.stack = [pg]; pages.appendChild(pg.node); this._chrome(); pg.sync(Panel.hass);
     // zoom out of the source element: start at its centre and roughly its width
     sh.classList.add("drag", "nh");
-    this._toOrigin();
     this._h = 0; this._fit();
+    this._toOrigin(false, true); // after _fit: the zoom start needs the sheet's height
     sh.getBoundingClientRect();
     clearTimeout(this._nh); this._nh = setTimeout(() => sh.classList.remove("nh"), 700);
     Ambient.kick();
@@ -1939,15 +1944,22 @@ const Sheet = {
       },
     };
   },
-  _toOrigin(swipe) {
+  _toOrigin(swipe, opening) {
     const sh = this.root.querySelector(".sheet"), r = this.origin;
-    if (swipe) { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", `${innerHeight}px`); sh.style.setProperty("--os", "1"); return; }
-    if (this._from === "pull") { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", `${-(innerHeight + sh.offsetHeight) / 2 - 16}px`); sh.style.setProperty("--os", "1"); return; }
-    if (this._from === "top" && !REDUCED) { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", "-72px"); sh.style.setProperty("--os", ".97"); return; }
-    if (r && !REDUCED) {
-      sh.style.setProperty("--ox", `${r.left + r.width / 2 - innerWidth / 2}px`); sh.style.setProperty("--oy", `${r.top + r.height / 2 - innerHeight / 2}px`);
-      sh.style.setProperty("--os", String(clamp(r.width / (this._w || 600), 0.25, 0.9)));
-    } else { sh.style.setProperty("--ox", "0px"); sh.style.setProperty("--oy", "24px"); sh.style.setProperty("--os", ".94"); }
+    const set = (x, y, sx, sy = sx, zoom = false) => {
+      sh.style.setProperty("--ox", `${x}px`); sh.style.setProperty("--oy", `${y}px`); sh.style.setProperty("--osx", String(sx)); sh.style.setProperty("--osy", String(sy));
+      sh.classList.toggle("zoom", zoom);
+      // zoom: glass visible within a few frames on open; on close it stays until it has nearly shrunk into the tile
+      if (zoom) sh.style.setProperty("--op-t", opening ? ".08s linear" : ".14s linear .26s"); else sh.style.removeProperty("--op-t");
+    };
+    if (swipe) return set(0, innerHeight, 1);
+    if (this._from === "pull") return set(0, -(innerHeight + sh.offsetHeight) / 2 - 16, 1);
+    if (this._from === "top" && !REDUCED) return set(0, -72, 0.97);
+    if (r && !REDUCED) { // v4.25.4: start on the tile's own box, not a width-based uniform scale (a 920 px AC sheet began as a short strip off the tile)
+      const w = this._w || 600, h = this._h || sh.offsetHeight || w;
+      return set(r.left + r.width / 2 - innerWidth / 2, r.top + r.height / 2 - innerHeight / 2, clamp(r.width / w, 0.05, 1), clamp(r.height / h, 0.05, 1), true);
+    }
+    set(0, 24, 0.94);
   },
   push(page) {
     const pages = this.root.querySelector(".pages"), cur = this.stack[this.stack.length - 1], pg = this._make(page);
@@ -1964,8 +1976,10 @@ const Sheet = {
   },
   close(swipe) {
     if (!this.isOpen) return;
+    // v4.25.6: set the way back (and its fade timing) while still open, flush, then close: WebView 131 otherwise kept the
+    // open's 80 ms fade for the close (a custom property inside `transition` changed in the same style pass as the target)
+    this._toOrigin(swipe); this.root.querySelector(".sheet").getBoundingClientRect();
     this.el.classList.remove("open");
-    this._toOrigin(swipe);
     const s = this.stack; this.stack = [];
     s.forEach((p) => this._kill(p));
     setTimeout(() => s.forEach((p) => p.node.remove()), 700);
