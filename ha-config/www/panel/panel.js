@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.25";
+const PANEL_VERSION = "4.25.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -512,15 +512,12 @@ const IR = {
   },
   retry(entity) { Panel.hass?.callService("homeassistant", "update_entity", { entity_id: entity }, undefined, false)?.catch?.(() => {}); },
 };
-/* Bedroom: Night = lights off (the fan and AC stay), All Off = lights + fan + AC. Only what is on gets a command: nothing is sent when it is already off
-   (the fan's power is a toggle on the board, a needless "off" would be risky). */
+/* Bedroom: what is on (the header's count; Settings' All Devices Off uses irOn). v4.25.1: the Night / All Off buttons are gone. */
 const Bed = {
   cfg: null,
   lightsOn(hass) { return (this.cfg?.lights || []).filter((l) => hass.states[l.entity]?.state === "on").map((l) => l.entity); },
   irOn(hass) { return (this.cfg?.climate || []).filter((c) => IR.isOn(c, hass.states[c.entity])); },
   count(hass) { return this.lightsOn(hass).length + this.irOn(hass).length; },
-  night(hass) { const l = this.lightsOn(hass); if (!l.length) return; if (l.includes(MusicSync.cfg?.lamp)) MusicSync.stop(); hass.callService("light", "turn_off", { entity_id: l }); },
-  allOff(hass) { this.night(hass); this.irOn(hass).forEach((c) => IR.setPower(c, false)); },
 };
 function bedTile(cfg, { onOpen } = {}) {
   const kind = cfg.type || "light", ac = kind === "ac", fan = kind === "fan", ent = cfg.entity;
@@ -2283,8 +2280,6 @@ class PanelHeroCard extends PanelBase {
       .top { display:grid; grid-template-columns: 1fr auto 1fr; align-items:center; height: 48px; }
       .dg2 { grid-column: 2; display:flex; align-items:center; gap: 14px; }
       .date { font-size: 24px; font-weight: 600; letter-spacing: -.4px; white-space:nowrap; text-align:center; }
-      .gear { position:relative; width: 44px; height: 44px; border-radius: 22px; display:flex; align-items:center; justify-content:center; background: var(--wall-fill, rgba(255,255,255,.12)); color: var(--panel-fg, #fff); text-shadow:none; }
-      .gear::after { content:""; position:absolute; inset:-6px; } .gear ha-icon { --mdc-icon-size: 22px; }
       .rt { grid-column: 3; justify-self:end; display:flex; align-items:center; gap: 10px; }
       .bst { display:flex; align-items:center; gap: 8px; font-size: 18px; font-weight: 600; opacity:0; transform: scale(.88); transform-origin: 100% 50%;
              transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
@@ -2305,7 +2300,7 @@ class PanelHeroCard extends PanelBase {
       .wd .muted { font-weight: 500; font-size: 17px; }
     </style>
     <div class="wrap">
-      <div class="top"><div class="dg2"><div class="date"></div><button class="gear press" aria-label="Settings"><ha-icon icon="mdi:cog-outline"></ha-icon></button></div><div class="rt"><div class="bst" aria-hidden="true">${battGlyph()}</div></div></div>
+      <div class="top"><div class="dg2"><div class="date"></div></div><div class="rt"><div class="bst" aria-hidden="true">${battGlyph()}</div></div></div>
       <div class="time" role="timer"><span class="hh"></span><span class="colon">:</span><span class="mm"></span></div>
       <div class="wx${this._config.weather ? "" : " off"}"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
     </div>`;
@@ -2314,7 +2309,6 @@ class PanelHeroCard extends PanelBase {
     const settings = (r) => Sheet.open(page, r, "top"); // v4.18.3: drops down from the top
     EdgePull.ensure(page); // v4.21: swipe down from the top edge
     bindPress($(".time"), { onLong: settings, longMs: 600 });
-    $(".gear").addEventListener("click", () => { haptic(); if (!Sheet.isOpen) Sheet.open(page, $(".gear").getBoundingClientRect()); }); // v4.25: the gear next to the date
     const w = this._config.weather;
     if (w) this._ud = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._update(); });
     this._clock(true);
@@ -2493,15 +2487,12 @@ class PanelForecastCard extends PanelBase {
 
 /* ---------- lights section: "Lights · N On" label + lamp tiles (tap = toggle, drag = brightness, hold = controls). Scenes are in Settings (v4.22.3) ----------
    v4.24: `title` (Bedroom) and `climate` (the IR AC + fan tiles: tap = on/off, hold = their sheet); with more than 2 tiles they are small squares in one row. */
-/* v4.25 Bedroom row (design Main2 / TileStates): header with the on-count, Night and All Off; four 196 px tiles */
+/* v4.25 Bedroom row (design Main2 / TileStates): header with the on-count; four 196 px tiles */
 const BT_CSS = `
   .wrap { height:100%; display:flex; flex-direction:column; gap: 12px; }
   .hd { display:flex; align-items:center; justify-content:space-between; height: 44px; }
   .hd .l { display:flex; align-items:baseline; gap: 10px; padding-left: 6px; }
   .hd .t { font-size: 22px; font-weight: 600; letter-spacing: -.3px; } .hd .s { font-size: 17px; font-weight: 500; }
-  .hb { display:flex; gap: 10px; }
-  .pill2 { height: 44px; padding: 0 18px; border-radius: 22px; display:flex; align-items:center; gap: 8px; font-size: 16px; font-weight: 600; background: var(--wall-fill, rgba(255,255,255,.12)); color: var(--panel-fg, #fff); }
-  .pill2 ha-icon { --mdc-icon-size: 18px; }
   .grid { flex: 0 0 auto; display:grid; gap: 12px; }
   .bt { height: 196px; padding: 14px; border-radius: 24px; display:flex; flex-direction:column; justify-content:space-between; cursor:pointer; touch-action: manipulation;
         background: var(--bt-off, rgba(255,255,255,.06)); box-shadow: inset 0 0 0 1px var(--bt-off-ring, rgba(255,255,255,.1)); transition: background-color .25s var(--ease-out), box-shadow .25s var(--ease-out), transform var(--dur-snappy) var(--spring-snappy); }
@@ -2538,16 +2529,12 @@ class PanelLightsCard extends PanelBase {
     LIGHTS.scenes = this._config.scenes || []; // v4.22.3: the scenes live in Settings
     Bed.cfg = this._config; LIGHTS.lights = L;
     this._root.innerHTML = `<style>${HOST}${GLASS}${BT_CSS}</style>
-    <div class="wrap"><div class="hd"><div class="l"><span class="t">${esc(this._config.title || "Bedroom")}</span><span class="s muted"></span></div>
-      <div class="hb"><button class="pill2 press" data-a="night" aria-label="Night: lights off"><ha-icon icon="mdi:weather-night"></ha-icon>Night</button><button class="pill2 press" data-a="all" aria-label="All Off"><ha-icon icon="mdi:power"></ha-icon>All Off</button></div></div>
+    <div class="wrap"><div class="hd"><div class="l"><span class="t">${esc(this._config.title || "Bedroom")}</span><span class="s muted"></span></div></div>
       <div class="grid" style="grid-template-columns: repeat(${Math.min(L.length + C.length, this._config.columns || 4)}, minmax(0, 1fr))"></div></div>`;
     const $ = (s) => this._root.querySelector(s);
     this._tiles = [...L.map((l) => bedTile({ ...l, type: "light" }, { onOpen: (r) => Sheet.open({ type: "light", ...l }, r) })),
       ...C.map((c) => bedTile(c, { onOpen: (r) => Sheet.open({ ...c }, r) }))];
     this._tiles.forEach((t) => $(".grid").appendChild(t));
-    const act = (fn) => () => { haptic(); if (Panel.hass) fn(Panel.hass); };
-    $("[data-a=night]").addEventListener("click", act((h) => Bed.night(h)));
-    $("[data-a=all]").addEventListener("click", act((h) => Bed.allOff(h)));
   }
   _update() {
     if (!this._built) return;
