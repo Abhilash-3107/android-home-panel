@@ -46,12 +46,38 @@ script:
         data: { transition: 1 }
 
 input_select:
+  # v4.25: the fan's assumed Boost / Sleep mode (the remote's buttons are toggles with no feedback); the panel sets it, the automation below clears it
+  panel_fan_mode:
+    name: Panel fan mode
+    icon: mdi:fan-auto
+    options: ["None", Boost, Sleep]
+    initial: "None"
   panel_appearance:
     name: Panel appearance
     icon: mdi:theme-light-dark
     options: [Automatic, Light, Dark]
 
 automation:
+  - id: panel_fan_mode_clear
+    alias: "Panel: fan Boost / Sleep ends when the fan turns off or its speed changes"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: fan.ir_blaster_fan
+      - trigger: state
+        entity_id: fan.ir_blaster_fan
+        attribute: percentage
+    conditions:
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: input_select.panel_fan_mode
+            state: "None"
+    actions:
+      - action: input_select.select_option
+        target: { entity_id: input_select.panel_fan_mode }
+        data: { option: "None" }
+
   - id: panel_theme_auto
     alias: "Panel: light/dark theme follows the sun"
     mode: restart

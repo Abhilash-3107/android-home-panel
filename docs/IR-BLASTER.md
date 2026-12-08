@@ -7,7 +7,7 @@ Firmware: [`esphome/ir-blaster.yaml`](../esphome/ir-blaster.yaml). Built and wor
 |---|---|
 | Web page | http://192.168.68.111 (hostname `ir-blaster`, `ir-blaster.local`) |
 | Home Assistant | ESPHome integration, config entry "IR Blaster" (added 2026-12-08) |
-| Panel UI | v4.24: AC and Fan tiles in the main page's Bedroom row (tap = on/off, hold = sheet); see LOG.md Phase 24 |
+| Panel UI | v4.25: Bedroom row (AC tile tap = AC sheet, fan and lamp tiles tap = on/off, hold = sheet; Night / All Off), AC and Fan sheets; see LOG.md Phase 25 |
 
 ## Hardware
 - ESP32-WROOM-32 38-pin DevKit (ESP32-D0WD-V3 rev 3.1, CP210x USB serial → `/dev/cu.usbserial-0001` on the Mac)

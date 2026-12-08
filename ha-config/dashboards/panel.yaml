@@ -14,8 +14,8 @@ views:
       - type: custom:layout-card
         layout_type: custom:grid-layout
         layout:
-          grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr)
-          grid-template-rows: 286px minmax(0, 1fr) 158px
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)
+          grid-template-rows: 250px minmax(0, 1fr) 252px
           grid-template-areas: |
             "hero     media"
             "forecast media"
@@ -26,7 +26,7 @@ views:
           mediaquery:
             "(max-width: 900px)":
               grid-template-columns: 1fr
-              grid-template-rows: 286px 576px 158px 448px
+              grid-template-rows: 250px 576px 252px 448px
               grid-template-areas: |
                 "hero"
                 "media"
@@ -64,15 +64,16 @@ views:
           # music_sync (packages/music.yaml): the kiosk session tints `lamp` to the album art of `entity` while `boolean` is on.
           # icon_rotate: degrees to rotate the icon glyph (the MDI tube is diagonal; -45 lays it flat).
           # v4.24: "Bedroom" row = the lamps + the IR blaster's AC and fan (esphome/ir-blaster.yaml), four small square tiles.
-          # AC / Fan tiles: tap = on/off, hold = their sheet (no drag). `left` = the board's off-timer countdown sensor.
+          # v4.25: header = on-count + Night (lights off) + All Off; AC tile: tap = its sheet; Fan / lamp tiles: tap = on/off, hold = sheet. All Lights Off / All Devices Off are in Settings.
+          # AC / Fan tiles (old note): `left` = the board's off-timer countdown sensor.
           - type: custom:panel-lights-card
             title: Bedroom
             columns: 4
             delay: 180
             view_layout: { grid-area: lights }
             climate:
-              - { type: ac, entity: climate.ir_blaster_air_conditioner, name: AC, title: Air Conditioner, option: select.ir_blaster_ac_option, timer: select.ir_blaster_ac_off_timer, left: sensor.ir_blaster_ac_turns_off_in }
-              - { type: fan, entity: fan.ir_blaster_fan, name: Fan, icon: "mdi:ceiling-fan", timer: select.ir_blaster_fan_off_timer, left: sensor.ir_blaster_fan_turns_off_in, boost: button.ir_blaster_fan_boost, sleep: button.ir_blaster_fan_sleep }
+              - { type: ac, entity: climate.ir_blaster_air_conditioner, name: AC, title: AC, option: select.ir_blaster_ac_option, timer: select.ir_blaster_ac_off_timer, left: sensor.ir_blaster_ac_turns_off_in }
+              - { type: fan, entity: fan.ir_blaster_fan, name: Fan, icon: "mdi:ceiling-fan", timer: select.ir_blaster_fan_off_timer, left: sensor.ir_blaster_fan_turns_off_in, boost: button.ir_blaster_fan_boost, sleep: button.ir_blaster_fan_sleep, mode: input_select.panel_fan_mode }
             music_sync: { entity: media_player.spotify, lamp: light.wiz_rgbw_tunable_e25658, boolean: input_boolean.panel_music_sync }
             lights:
               - { entity: light.wiz_rgbw_tunable_e25658, name: Lamp, icon: "mdi:lamp" }
@@ -98,7 +99,6 @@ views:
                 off_entity: script.panel_music_stop
                 variables: { brightness: 60 }
                 night_variables: { brightness: 15 }
-              - { entity: script.panel_all_off, name: All Off, icon: "mdi:power" }
 
           - type: custom:panel-ambient-card
             idle_seconds: 120

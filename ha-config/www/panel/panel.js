@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.24.3";
+const PANEL_VERSION = "4.25";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -263,6 +263,7 @@ function bindTile(el, { onTap, onLong, get, onInput, onCommit, onCancel, disable
   let st = "idle", id = null, x0 = 0, y0 = 0, p0 = 0, v0 = 0, v = 0, size = 1, tall = false, timer = null, last = 0;
   const reset = () => { clearTimeout(timer); st = "idle"; id = null; el.classList.remove("down", "drag"); };
   el.addEventListener("pointerdown", (e) => {
+    if (st === "held") reset(); // a hold opened a sheet over the tile: its pointerup never arrived
     if (e.button > 0 || !e.isPrimary || st !== "idle" || disabled?.()) return;
     st = "pending"; id = e.pointerId; x0 = e.clientX; y0 = e.clientY; tall = el.clientHeight > el.clientWidth * 1.15; el.classList.add("down");
     timer = setTimeout(() => { if (st !== "pending") return; st = "held"; el.classList.remove("down"); haptic(); onLong?.(el.getBoundingClientRect()); }, longMs);
@@ -462,72 +463,133 @@ function lampTile({ entity, name, icon, icon_rotate }, { flat = false, more = fa
   return el;
 }
 
-/* ---------- IR blaster (v4.24): bedroom Samsung AC + Atomberg fan, sent by the ESP32 in esphome/ir-blaster.yaml ----------
-   IR is one-way: the board tracks the state (and its receiver follows the real remotes). Tiles: tap = on/off, hold = the sheet; no drag (owner decision). */
-const AC_MODES = [["cool", "Cool"], ["dry", "Dry"], ["fan_only", "Fan"], ["heat_cool", "Auto"], ["heat", "Heat"]];
+/* ---------- IR blaster (v4.24, redesigned v4.25): bedroom Samsung AC + Atomberg fan, sent by the ESP32 in esphome/ir-blaster.yaml ----------
+   IR is one-way: the board tracks the state (and its receiver follows the real remotes), so what the panel shows is the board's assumed state.
+   v4.25 tiles: lamps and fan = tap on/off, hold = sheet; AC = tap opens the sheet. "Sending…" while a command is in flight. */
+const AC_MODES = [["cool", "Cool"], ["dry", "Dry"], ["fan_only", "Fan"], ["heat_cool", "Auto"]]; // the remote's Heat is not in the design: shown unselected if the remote sets it
 const AC_FAN = [["auto", "Auto"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]];
-const AC_SWING = [["off", "Off"], ["vertical", "Up–Down"], ["horizontal", "Side to Side"], ["both", "Both"]];
+const AC_SWING = [["off", "Off"], ["vertical", "Up and Down"], ["horizontal", "Side to Side"], ["both", "Both"]];
 const AC_OPT = ["Normal", "Comfort", "Single User"]; // select.ir_blaster_ac_option: Cool-only presets; picking one also switches the AC to Cool
 const AC_TINT = { cool: "#64d2ff", dry: "#63e6be", fan_only: "#d1d1d6", heat_cool: "#b4a7ff", heat: "#ff9f0a" };
 const AC_ICON = { cool: "mdi:snowflake", dry: "mdi:water-percent", fan_only: "mdi:fan", heat_cool: "mdi:thermostat-auto", heat: "mdi:fire", off: "mdi:air-conditioner" };
+const AC_VERB = { cool: "Cooling to", dry: "Drying at", heat_cool: "Auto at", heat: "Heating to" };
 const AC_T = [16, 30];
+const FAN_TINT = "#ffd23f";
 const timerLabel = (o) => (o === "Off" ? "Never" : o || "");
 const IR = {
-  call(d, s, data) { return Promise.resolve(Panel.hass?.callService(d, s, data, undefined, false)).catch((e) => console.warn("panel: ir", d, s, e)); },
+  inflight: {}, until: {}, tiles: new Set(), _t: null, pt: {},
+  pending(dev) { return (this.inflight[dev] || 0) > 0 || (this.until[dev] || 0) > Date.now(); },
+  kick() {
+    clearTimeout(this._t);
+    if (Panel.hass) { this.tiles.forEach((t) => t.update(Panel.hass)); Sheet.sync(); }
+    const next = Math.min(...Object.values(this.until).filter((u) => u > Date.now()));
+    if (isFinite(next)) this._t = setTimeout(() => this.kick(), next - Date.now() + 30);
+  },
+  mark(dev, ms) { this.until[dev] = Math.max(this.until[dev] || 0, Date.now() + ms); this.kick(); },
+  // one service call; the device shows "Sending…" until the board has answered (at least 700 ms, at most 6 s)
+  call(dev, d, s, data) {
+    this.inflight[dev] = (this.inflight[dev] || 0) + 1; this.kick();
+    const done = () => { this.inflight[dev] = Math.max(0, (this.inflight[dev] || 1) - 1); this.until[dev] = Date.now() + 700; this.kick(); };
+    const p = Promise.resolve(Panel.hass?.callService(d, s, data, undefined, false));
+    return Promise.race([p, new Promise((r) => setTimeout(r, 6000))]).catch((e) => console.warn("panel: ir", d, s, e)).finally(done);
+  },
   // HA's climate.turn_on would pick the first non-off mode (Auto): turn on in the mode last seen instead
   lastMode(m) { try { if (m) localStorage.setItem("panel.acMode", m); return localStorage.getItem("panel.acMode") || "cool"; } catch (_) { return m || "cool"; } },
   bad: (st) => !st || st.state === "unavailable" || st.state === "unknown",
   isOn(cfg, st) { return !IR.bad(st) && (cfg.type === "ac" ? st.state !== "off" : st.state === "on"); },
   speed: (st) => Math.round((st?.attributes.percentage || 0) / 20),
   left(hass, ent) { const s = ent && hass.states[ent]?.state; return s && !/^(Off|unknown|unavailable)$/.test(s) ? s : ""; }, // "1 h 20 min" / "45 min"
-  short(t) { const h = /(\d+) h/.exec(t), m = /(\d+) min/.exec(t); return t ? `${h ? h[1] : 0}:${String(m ? m[1] : 0).padStart(2, "0")}` : ""; },
-  status(cfg, st) {
-    if (IR.bad(st)) return "No Response";
-    if (!IR.isOn(cfg, st)) return "Off";
-    if (cfg.type === "fan") return IR.speed(st) ? `Speed ${IR.speed(st)}` : "On";
-    const m = AC_MODES.find(([k]) => k === st.state)?.[1] || st.state;
-    return st.state === "fan_only" || st.attributes.temperature == null ? m : `${m} · ${Math.round(st.attributes.temperature)}°`;
-  },
+  short(t) { const h = /(\d+) h/.exec(t), m = /(\d+) min/.exec(t); return t ? [h && `${h[1]}h`, m && `${m[1]}m`].filter(Boolean).join(" ") : ""; }, // "1h 20m"
+  fanMode(cfg, hass) { const m = cfg.mode && hass.states[cfg.mode]?.state; return m === "Boost" || m === "Sleep" ? m : ""; },
   power(cfg, on) {
-    if (cfg.type === "ac") return IR.call("climate", "set_hvac_mode", { entity_id: cfg.entity, hvac_mode: on ? IR.lastMode() : "off" });
-    return IR.call("fan", on ? "turn_on" : "turn_off", { entity_id: cfg.entity });
+    if (cfg.type === "ac") return IR.call(cfg.entity, "climate", "set_hvac_mode", { entity_id: cfg.entity, hvac_mode: on ? IR.lastMode() : "off" });
+    return IR.call(cfg.entity, "fan", on ? "turn_on" : "turn_off", { entity_id: cfg.entity });
   },
-  paint(el, cfg, st) { // icon colour + wash for an IR tile / sheet
-    const on = IR.isOn(cfg, st), c = cfg.type === "ac" ? AC_TINT[st?.state] : null;
-    el.style.setProperty("--lc", on ? c || "var(--on-glyph)" : "transparent");
-    el.style.setProperty("--wash", on && c ? `${c}26` : "transparent"); // 15 %
+  // taps in a row (a double tap, a nervous finger) send one command: only the last wish is sent, and only if it differs from what the board believes
+  setPower(cfg, on) {
+    clearTimeout(this.pt[cfg.entity]); this.mark(cfg.entity, 700);
+    this.pt[cfg.entity] = setTimeout(() => { if (IR.isOn(cfg, Panel.hass?.states[cfg.entity]) !== on) IR.power(cfg, on); }, 350);
   },
+  retry(entity) { Panel.hass?.callService("homeassistant", "update_entity", { entity_id: entity }, undefined, false)?.catch?.(() => {}); },
 };
-function irTile(cfg, { onOpen } = {}) {
+/* Bedroom: Night = lights off (the fan and AC stay), All Off = lights + fan + AC. Only what is on gets a command: nothing is sent when it is already off
+   (the fan's power is a toggle on the board, a needless "off" would be risky). */
+const Bed = {
+  cfg: null,
+  lightsOn(hass) { return (this.cfg?.lights || []).filter((l) => hass.states[l.entity]?.state === "on").map((l) => l.entity); },
+  irOn(hass) { return (this.cfg?.climate || []).filter((c) => IR.isOn(c, hass.states[c.entity])); },
+  count(hass) { return this.lightsOn(hass).length + this.irOn(hass).length; },
+  night(hass) { const l = this.lightsOn(hass); if (!l.length) return; if (l.includes(MusicSync.cfg?.lamp)) MusicSync.stop(); hass.callService("light", "turn_off", { entity_id: l }); },
+  allOff(hass) { this.night(hass); this.irOn(hass).forEach((c) => IR.setPower(c, false)); },
+};
+function bedTile(cfg, { onOpen } = {}) {
+  const kind = cfg.type || "light", ac = kind === "ac", fan = kind === "fan", ent = cfg.entity;
   const el = document.createElement("div");
-  el.className = "lamp press glass sq ir"; el.setAttribute("role", "button"); el.tabIndex = 0;
-  el.innerHTML = `<div class="ic"><ha-icon></ha-icon></div><span class="tm"><ha-icon icon="mdi:timer-outline"></ha-icon><b></b></span>
-    <div class="tx"><div class="nm">${esc(cfg.name)}</div><div class="st"></div></div>`;
-  const ic = el.querySelector(".ic ha-icon"), stEl = el.querySelector(".st"), tm = el.querySelector(".tm");
-  let pendingUntil = 0;
-  bindPress(el, {
-    onTap: () => {
-      const st = Panel.hass?.states[cfg.entity]; if (IR.bad(st)) return;
-      haptic(); const on = !el.classList.contains("on"); el.classList.toggle("on", on); pendingUntil = Date.now() + 3000;
-      stEl.textContent = on ? "…" : "Off"; IR.power(cfg, on);
-    },
-    onLong: (r) => onOpen?.(r),
-  });
-  el.update = (hass) => {
-    const st = hass.states[cfg.entity], on = IR.isOn(cfg, st);
-    if (cfg.type === "ac" && on) IR.lastMode(st.state);
-    if (Date.now() < pendingUntil && on !== el.classList.contains("on")) return; // optimistic toggle until the board answers
-    pendingUntil = 0;
-    el.classList.toggle("on", on); el.classList.toggle("na", IR.bad(st));
-    IR.paint(el, cfg, st);
-    const icon = cfg.type === "ac" ? AC_ICON[on ? st.state : "off"] || AC_ICON.off : cfg.icon || "mdi:fan";
-    if (ic.getAttribute("icon") !== icon) ic.setAttribute("icon", icon);
-    const t = IR.status(cfg, st), left = on ? IR.short(IR.left(hass, cfg.left)) : "";
-    if (stEl.textContent !== t) stEl.textContent = t;
-    tm.classList.toggle("on", !!left); if (tm.lastChild.textContent !== left) tm.lastChild.textContent = left;
-    el.setAttribute("aria-pressed", String(on));
-    el.setAttribute("aria-label", `${cfg.name}, ${t}${left ? `, turns off in ${IR.left(hass, cfg.left)}` : ""}`);
+  el.className = `bt press glass ${kind}`; el.setAttribute("role", "button"); el.tabIndex = 0;
+  const icon = ac ? "mdi:air-conditioner" : fan ? cfg.icon || "mdi:ceiling-fan" : cfg.icon || "mdi:lightbulb";
+  el.innerHTML = `<div class="tt"><span class="ic"><ha-icon icon="${esc(icon)}"${cfg.icon_rotate ? ` style="rotate:${+cfg.icon_rotate}deg"` : ""}></ha-icon></span>${ac ? '<ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>' : ""}</div>
+    <div class="tx"><div class="nm">${esc(cfg.name || ent)}</div><div class="st"></div>
+    ${ac ? '<div class="tm"><ha-icon icon="mdi:timer-outline"></ha-icon><span></span></div>' : `<div class="bar">${fan ? "<i></i>".repeat(5) : "<i></i><i></i>"}</div>`}</div>`;
+  const ic = el.querySelector(".ic ha-icon"), stEl = el.querySelector(".st"), bar = [...el.querySelectorAll(".bar i")], tm = el.querySelector(".tm");
+  let pendingUntil = 0, block = 0, dragging = false, shown = 0, want = null, lt = null;
+  const st0 = () => Panel.hass?.states[ent];
+  const bad = () => (kind === "light" ? !st0() || st0().state === "unavailable" : IR.bad(st0()));
+  const setBar = (v) => { shown = v; const w = Math.max(v, 3); bar[0].style.flex = `${w} 0 0`; bar[1].style.flex = `${100 - w} 0 0`; };
+  const stopMusic = () => { if (MusicSync.cfg?.lamp === ent) MusicSync.stop(); };
+  const lightWish = (on) => { // debounced: taps in a row send one command
+    want = on; el.classList.toggle("on", on); pendingUntil = Date.now() + 2500; clearTimeout(lt);
+    lt = setTimeout(() => { const cur = Panel.hass?.states[ent]?.state === "on"; if (cur !== want) { if (!want) stopMusic(); Panel.hass?.callService("light", want ? "turn_on" : "turn_off", { entity_id: ent }); } }, 300);
   };
+  const open = (r) => { if (Sheet.isOpen || Date.now() - (Sheet._openAt || 0) < 700) return; onOpen?.(r); };
+  const tap = (r) => {
+    if (bad()) { haptic(); IR.retry(ent); return; } // "Not responding": a tap asks again
+    haptic();
+    if (ac) { open(r); return; }
+    const on = !el.classList.contains("on");
+    if (fan) { el.classList.toggle("on", on); pendingUntil = Date.now() + 3000; IR.setPower(cfg, on); }
+    else lightWish(on);
+  };
+  if (kind === "light") {
+    bindTile(el, {
+      onTap: tap, onLong: (r) => { if (!bad()) open(r); },
+      get: () => shown,
+      onInput: (v) => { dragging = true; const on = v >= BRI_OFF; el.classList.toggle("on", on); setBar(v); stEl.textContent = on ? `${v}%` : "Off"; },
+      onCommit: (v, final) => { if (final) { dragging = false; block = Date.now() + 2500; pendingUntil = Date.now() + 2500; haptic(); if (v < BRI_OFF) stopMusic(); setBri(ent, v); } else if (v >= BRI_OFF) setBri(ent, v); },
+      onCancel: () => { dragging = false; el.update(Panel.hass); },
+    });
+  } else bindPress(el, { onTap: tap, onLong: ac ? undefined : (r) => { if (!bad()) open(r); } });
+  el.update = (hass) => {
+    const st = hass.states[ent], isBad = bad();
+    if (dragging) return;
+    const on = kind === "light" ? st?.state === "on" : IR.isOn(cfg, st);
+    if (ac && on) IR.lastMode(st.state);
+    if (Date.now() > pendingUntil || on === el.classList.contains("on")) { pendingUntil = 0; el.classList.toggle("on", on); }
+    const shownOn = el.classList.contains("on") && !isBad;
+    const sending = !kind.startsWith("light") && IR.pending(ent);
+    el.classList.toggle("na", isBad); el.classList.toggle("sending", sending && !isBad);
+    let tint = "", t, lvl = 0, left = "";
+    if (isBad) t = "Not responding";
+    else if (sending) t = "Sending…";
+    else if (kind === "light") { t = shownOn ? lightStatus(st) : "Off"; lvl = shownOn ? briPct(st) : 0; if (on) tint = lightColor(st); }
+    else if (fan) { const m = IR.fanMode(cfg, hass), sp = IR.speed(st); t = !shownOn ? "Off" : m || (sp ? `Speed ${sp} of 5` : "On"); lvl = shownOn ? sp : 0; tint = FAN_TINT; }
+    else {
+      tint = AC_TINT[st?.state] || "";
+      if (!shownOn) t = "Off";
+      else { const m = st.state, T = st.attributes.temperature; t = m === "fan_only" ? "Fan only" : T == null ? (AC_MODES.find((x) => x[0] === m)?.[1] || m) : `${m === "cool" ? "Cool to" : m === "dry" ? "Dry at" : m === "heat" ? "Heat to" : "Auto at"} ${Math.round(T)}°`; }
+      left = on ? IR.short(IR.left(hass, cfg.left)) : "";
+    }
+    if (!(Date.now() < block)) { if (stEl.textContent !== t) stEl.textContent = t; if (kind === "light") setBar(lvl); }
+    if (fan) bar.forEach((b, i) => b.classList.toggle("f", i < lvl));
+    el.classList.toggle("bar0", !shownOn);
+    el.style.setProperty("--ic", isBad ? "rgba(255,159,10,.22)" : shownOn && tint ? tint : "transparent");
+    el.style.setProperty("--ic-ink", isBad ? "#ffb340" : "");
+    const icn = isBad ? "mdi:alert-circle-outline" : ac ? AC_ICON[on ? st.state : "off"] || AC_ICON.off : icon;
+    if (ic.getAttribute("icon") !== icn) ic.setAttribute("icon", icn);
+    if (tm) { tm.classList.toggle("on", !!left && !isBad); if (tm.lastChild.textContent !== `Off in ${left}`) tm.lastChild.textContent = `Off in ${left}`; }
+    el.setAttribute("aria-pressed", String(shownOn));
+    el.setAttribute("aria-label", `${cfg.name || ent}, ${t}${left ? `, off in ${left}` : ""}${ac ? ". Open controls" : ""}`);
+  };
+  if (kind !== "light") IR.tiles.add(el);
   return el;
 }
 
@@ -958,6 +1020,45 @@ const SHEET_CSS = `
   .steps button.on { background: var(--sh-fg); }
   .irb { display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 6px; }
   .irb .scene { height: 120px; }
+  /* v4.25 AC / Fan sheets (designs ACSheet2 / FanSheet2) and the Settings actions */
+  .acg { display:grid; grid-template-columns: 240px minmax(0, 1fr); gap: 0 44px; margin-top: 4px; --tn: #64d2ff; }
+  @media (max-width: 959px) { .acg { grid-template-columns: 200px minmax(0, 1fr); gap: 0 24px; } }
+  .tpc { display:flex; flex-direction:column; align-items:center; justify-content:center; gap: 18px; border-radius: 30px; background: var(--sh-group); padding: 24px 0; transition: opacity .2s; }
+  .tv2 { font-size: 92px; font-weight: 250; line-height: 1; letter-spacing: -2px; color: color-mix(in srgb, var(--tn) 62%, var(--sh-fg)); transition: color .3s var(--ease-out); }
+  .rb.xl { width: 72px; height: 72px; } .rb.xl ha-icon { --mdc-icon-size: 30px; } .rb.lim { opacity: .3; }
+  .acr { display:flex; flex-direction:column; gap: 20px; min-width:0; }
+  .acr .ig .sec { margin: 0 0 8px 4px; }
+  .acg .seg { height: 52px; padding: 4px; border-radius: 15px; } .acg .seg .th { top:4px; bottom:4px; left:4px; width: calc((100% - 8px) / var(--n)); background: var(--tn); border-radius: 11px; }
+  .acg .seg button { font-size: 16px; min-width:0; transition: color .2s; } .acg .seg button.sel { color: #111; }
+  .acg .seg.dis .th, .fgd .seg.dis .th { opacity: 0; }
+  .acg.off .tpc, .acg.off .ig, .acg.off .tg { opacity: .4; }
+  .acg.off .tpc, .acg.off .ig:not(.am) { pointer-events:none; }
+  .acf { display:flex; gap: 12px; margin-top: auto; align-items:center; }
+  .acf .group { flex: 1 1 0; min-width:0; } .acf .row { min-height: 64px; font-size: 18px; }
+  .pwb { margin-top: 0; width: 196px; flex: none; height: 64px; border-radius: 32px; }
+  .acf .tg.dim2 { opacity: .4; pointer-events:none; }
+  .na .acr, .na .tpc { opacity: .4; pointer-events:none; }
+  .fgd { display:grid; grid-template-columns: 200px minmax(0, 1fr); gap: 40px; margin-top: 8px; --tn: var(--on-glyph); }
+  .fl2 { display:flex; flex-direction:column; align-items:center; transition: opacity .2s; }
+  .sn2 { font-size: 44px; font-weight: 300; line-height: 1; } .sn2 span { font-size: 22px; font-weight: 500; color: var(--sh-fg-2); }
+  .fgd .steps { width: 170px; height: 400px; margin-top: 20px; border-radius: 44px; }
+  .fgd .steps button.on { background: var(--sh-fg); }
+  .fgd.off .fl2, .fgd.off .mds { opacity: .4; }
+  .fr { display:flex; flex-direction:column; justify-content:space-between; padding-top: 64px; min-width:0; }
+  .fcf { flex-direction:column; align-items:stretch; gap: 20px; margin-top: 0; } .fcf .pwb { width: 100%; }
+  .mds { display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; transition: opacity .2s; }
+  .mdb { height: 112px; border-radius: 22px; background: var(--sh-fill); display:flex; flex-direction:column; align-items:center; justify-content:center; gap: 4px; font-size: 17px; font-weight: 600;
+         transition: background-color .2s, color .2s, transform var(--dur-snappy) var(--spring-snappy); }
+  .mdb:active { transform: scale(.96); } .mdb ha-icon { --mdc-icon-size: 28px; } .mdb .mn { margin-top: 6px; } .mdb .ms { font-size: 14px; font-weight: 500; color: var(--sh-fg-2); }
+  .mdb.on { background: var(--tn); color: #111; } .mdb.on .ms { color: rgba(0,0,0,.62); }
+  .acts2 { display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .act2, .scenes .scene { height: 64px; padding: 0 14px; border-radius: 20px; display:flex; flex-direction:row; align-items:center; justify-content:flex-start; gap: 12px; font-size: 17px; font-weight: 600; background: var(--sh-fill); }
+  .act2 .si2, .scenes .scene .si { flex:none; width: 36px; height: 36px; border-radius: 18px; display:flex; align-items:center; justify-content:center; background: var(--sh-fill-2); }
+  .act2 ha-icon, .scenes .scene .si ha-icon { --mdc-icon-size: 18px; } .scenes .scene .sn { font-size: 17px; }
+  .act2.ran { animation: ran var(--dur-bouncy) var(--spring-bouncy); }
+  .scenes { gap: 12px; }
+  .scol .seg { height: 52px; } .scol .seg .th { border-radius: 11px; } .scol .seg button.sel { color: var(--sh-fg); }
+  .apx .th { background: var(--sh-thumb); }
   /* Settings (v4.22): iPadOS Settings anatomy. Two-line rows, tinted action rows (no chevron: chevrons mean navigation),
      Appearance thumbnails of this panel with radio checks (Display & Brightness). */
   .row.btn { text-align:left; transition: background-color .25s var(--ease-out); }
@@ -970,7 +1071,6 @@ const SHEET_CSS = `
   .sgrid { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 24px; align-items:start; } /* v4.22: two columns in landscape, so the page fits and a drag up anywhere closes it (v4.21.6) */
   @media (max-width: 959px) { .sgrid { grid-template-columns: minmax(0, 1fr); } }
   .sgrid .sec:first-child { margin-top: 22px; } /* below the full-width Scenes row */
-  .pc > div > .scenes .scene { height: 88px; }
   .aps { display:grid; grid-template-columns: repeat(2, 160px); justify-content:center; gap: 0 36px; padding: 22px 12px 18px; position:relative; }
   .apc { display:flex; flex-direction:column; align-items:center; gap: 10px; }
   .apt { position:relative; display:block; width: 160px; height: 100px; border-radius: 14px; overflow:hidden; isolation:isolate;
@@ -1041,6 +1141,21 @@ const SHEET_CSS = `
 const DEV_ICON = (n) => /macbook|mac|laptop|pc|computer/i.test(n) ? "mdi:laptop" : /tab|ipad|panel|sm-x/i.test(n) ? "mdi:tablet" : /phone|iphone|pixel/i.test(n) ? "mdi:cellphone" : /tv|cast/i.test(n) ? "mdi:television" : "mdi:speaker";
 
 /* Scene buttons (Home's scene tiles): optimistic 3 s highlight, Music toggles off on a second tap. Used by Settings (v4.22.3) and the Lights sheet. */
+/* v4.25 "tap a scene again to clear it": the lamps are snapshotted when a scene is applied from no scene (kept in localStorage), and restored on the second tap */
+const SceneUndo = {
+  save(hass) {
+    const snap = {}; (LIGHTS.lights || []).forEach((l) => { const st = hass.states[l.entity]; if (!st || st.state === "unavailable") return; const a = st.attributes;
+      snap[l.entity] = st.state !== "on" ? { off: 1 } : { brightness: a.brightness, ...(a.color_mode === "color_temp" ? { color_temp_kelvin: a.color_temp_kelvin } : a.rgbw_color ? { rgbw_color: a.rgbw_color } : a.hs_color ? { hs_color: a.hs_color } : {}) }; });
+    try { localStorage.setItem("panel.sceneUndo", JSON.stringify(snap)); } catch (_) {}
+  },
+  restore(hass) {
+    let snap = null; try { snap = JSON.parse(localStorage.getItem("panel.sceneUndo") || "null"); } catch (_) {}
+    if (!snap) return;
+    Object.entries(snap).forEach(([e, d]) => hass.callService("light", d.off ? "turn_off" : "turn_on", { entity_id: e, ...(d.off ? {} : d) }));
+    try { localStorage.removeItem("panel.sceneUndo"); } catch (_) {}
+  },
+};
+const flash = (b) => { b.classList.remove("ran"); void b.offsetWidth; b.classList.add("ran"); };
 function sceneGrid(S) {
   const el = document.createElement("div");
   el.className = "scenes"; el.style.setProperty("--sn", S.length);
@@ -1054,8 +1169,10 @@ function sceneGrid(S) {
     if (s.toggle && was) { // tapping the active Music scene again ends it (and restores the lamp)
       const off = s.off_entity || s.entity; pend = { i: -1, until: Date.now() + 3000 };
       hass.callService(off.split(".")[0], "turn_on", { entity_id: off });
+    } else if (was && !s.toggle && !s.match_entity) { // tapping the active scene again clears it: the lamps go back to what they were before the scene
+      pend = { i: -1, until: Date.now() + 3000 }; SceneUndo.restore(hass);
     } else {
-      if (!s.match_entity) MusicSync.stop(); // any other scene is a manual takeover
+      if (!s.match_entity) { if (activeScene(S, hass) < 0) SceneUndo.save(hass); MusicSync.stop(); } // any other scene is a manual takeover
       const night = s.night_variables && Veil.night(), vars = night ? s.night_variables : s.variables;
       pend = { i: +b.dataset.i, until: Date.now() + 3000 };
       hass.callService(s.entity.split(".")[0], "turn_on", { entity_id: s.entity, ...(vars ? { variables: vars } : {}) });
@@ -1181,28 +1298,24 @@ const Pages = {
     const bl = p.backlight || "input_select.panel_backlight_override", bn = p.backlight_pct || "input_number.panel_backlight_pct";
     const hasBL = !!(Panel.hass.states[bl] && Panel.hass.states[bn]);
     const ent = p.appearance || "input_select.panel_appearance";
-    const thumb = (m) => `<button class="apc press" data-m="${m}" aria-label="${m}" role="radio" aria-checked="false">
-      <span class="apt ${m.toLowerCase()}" aria-hidden="true"><i class="ad"></i><b class="ak">10:09</b><i class="g g1"></i><i class="g g2"></i><i class="g g3"></i></span>
-      <span class="apl">${m}</span><span class="rad"><ha-icon icon="mdi:check-bold"></ha-icon></span></button>`;
     const SC = p.scenes || LIGHTS.scenes, sg = sceneGrid(SC);
-    el.innerHTML = `${SC.length ? `<div class="sec">Scenes</div><div class="sgw"></div>` : ""}<div class="sgrid"><div class="scol">
+    el.innerHTML = `${SC.length ? `<div class="sec">Scenes</div><div class="sgw"></div>` : ""}
+      <div class="acts2"><button class="act2 press" data-a="lights"><span class="si2"><ha-icon icon="mdi:lightbulb-off-outline"></ha-icon></span>All Lights Off</button><button class="act2 press" data-a="devices"><span class="si2"><ha-icon icon="mdi:power"></ha-icon></span>All Devices Off</button></div>
+      <div class="sgrid"><div class="scol">
       ${hasBL ? `<div class="sec">Brightness</div>
       <div class="group">
         <div class="row brow"><ha-icon class="bi" icon="mdi:brightness-5"></ha-icon><div class="bbar sld med" role="slider" aria-label="Brightness"><div class="tr"><div class="fl"></div></div></div><ha-icon class="bi big" icon="mdi:brightness-7"></ha-icon></div>
         <button class="row btn" data-t="bright" role="switch"><span class="lbl">Auto-Brightness</span><span class="sw2 bauto"></span></button>
       </div>
 ` : ""}
+      <div class="sec">Appearance</div>
+      ${segHtml("apx", ["Light", "Dark", "Automatic"])}
+      </div><div class="scol">
       <div class="sec">Idle Screen</div>
       <div class="group">
         <button class="row btn" data-a="after"><span class="lbl">Start After</span><span class="val iv"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>
         <button class="row btn two" data-t="night" role="switch"><span class="lbl">Dim at Night<small>${nightWindow()}</small></span><span class="sw2 ndim"></span></button>
         <button class="row btn act" data-a="preview"><span class="lbl">Show Idle Screen Now</span></button>
-      </div>
-      </div><div class="scol">
-      <div class="sec">Appearance</div>
-      <div class="group">
-        <div class="aps" role="radiogroup" aria-label="Appearance">${thumb("Light")}${thumb("Dark")}</div>
-        <button class="row btn" data-t="app" role="switch"><span class="lbl">Automatic</span><span class="sw2 aauto"></span></button>
       </div>
       </div></div>
       <div class="ver">Panel ${PANEL_VERSION}</div>`;
@@ -1212,15 +1325,12 @@ const Pages = {
     const sw = (row, on) => { row.querySelector(".sw2").classList.toggle("on", on); row.setAttribute("aria-checked", String(on)); };
     // Appearance: the effective look = the HA automation's rule (Dark if chosen, or Automatic and the sun is down)
     let mode = Panel.hass.states[ent]?.state || "Automatic", pend = 0;
-    const look = (hass, m) => (m === "Dark" || (m !== "Light" && hass.states["sun.sun"]?.state === "below_horizon") ? "Dark" : "Light");
-    const paintApp = (hass) => {
-      const cur = look(hass, mode);
-      el.querySelectorAll(".apc").forEach((b) => { const on = b.dataset.m === cur; b.classList.toggle("sel", on); b.setAttribute("aria-checked", String(on)); });
-      sw($("[data-t=app]"), mode === "Automatic");
-    };
-    const setMode = (m) => { mode = m; pend = Date.now() + 3000; paintApp(Panel.hass); if (Panel.hass.states[ent]) Panel.hass.callService("input_select", "select_option", { entity_id: ent, option: m }); };
-    el.querySelectorAll(".apc").forEach((b) => b.addEventListener("click", () => { haptic(); setMode(b.dataset.m); }));
-    $("[data-t=app]").addEventListener("click", () => { haptic(); setMode(mode === "Automatic" ? look(Panel.hass, "Automatic") : "Automatic"); });
+    const OPTS = ["Light", "Dark", "Automatic"];
+    const paintApp = () => { const i = OPTS.indexOf(mode), g = $(".apx"); g.style.setProperty("--i", Math.max(i, 0)); g.classList.toggle("dis", i < 0); g.querySelectorAll("button").forEach((b, k) => b.classList.toggle("sel", k === i)); };
+    const setMode = (m) => { mode = m; pend = Date.now() + 3000; paintApp(); if (Panel.hass.states[ent]) Panel.hass.callService("input_select", "select_option", { entity_id: ent, option: m }); };
+    el.querySelectorAll(".apx button").forEach((b) => b.addEventListener("click", () => { haptic(); setMode(OPTS[+b.dataset.i]); }));
+    $("[data-a=lights]").addEventListener("click", (e) => { haptic(); MusicSync.stop(); Panel.hass.callService("script", "turn_on", { entity_id: "script.panel_all_off" }); flash(e.currentTarget); });
+    $("[data-a=devices]").addEventListener("click", (e) => { haptic(); Panel.hass.callService("script", "turn_on", { entity_id: "script.panel_all_off" }); MusicSync.stop(); Bed.irOn(Panel.hass).forEach((c) => IR.setPower(c, false)); flash(e.currentTarget); });
     // Brightness (iPadOS Display & Brightness): slider = manual level, Auto-Brightness = the schedule (adaptive by day, dim at night)
     let bDrag = false, bCur = 50, bAuto = true;
     const bShow = (v) => { bCur = v; $(".bbar .fl").style.transform = `scaleX(${clamp(v, 0, 100) / 100})`; $(".bbar").setAttribute("aria-valuenow", v); };
@@ -1248,10 +1358,10 @@ const Pages = {
     paintIdle();
     return { title: "Settings", destroy: sg.destroy, wide: innerWidth >= 960 ? 920 : 0, el, sync(hass) {
       const st = hass.states[ent];
-      $(".aps").style.opacity = st ? "" : ".4";
+      $(".apx").style.opacity = st ? "" : ".4";
       if (st && Date.now() > pend) mode = st.state;
       sg.sync(hass);
-      paintApp(hass); paintIdle(); // paintIdle: back from the Start After list
+      paintApp(); paintIdle(); // paintIdle: back from the Start After list
       if (hasBL && !bDrag) { bAuto = hass.states[bl]?.state !== "Manual"; bPaint(); bShow(+hass.states[bn]?.state || 50); }
     } };
   },
@@ -1266,96 +1376,114 @@ const Pages = {
     return { title: "Start After", wide: innerWidth >= 960 ? 920 : 0, el, sync() { paint(); } };
   },
 
-  /* v4.24 AC (Samsung, over IR): Home's thermostat detail. Temperature pill + −/+ left; Mode, Fan Speed, Swing, Cool Option,
-     the board's off-timer and power on the right. Everything but Mode is dimmed while the AC is off (choosing a mode turns it on). */
+  /* v4.25 AC (Samsung, over IR), design ACSheet2: temperature − / + on the left (16–30, clamped, one IR frame per burst of taps); Mode, Fan Speed, Swing and (Cool only)
+     Cool Option on the right, all tinted by the mode; Turn Off After (the board's off-timer) and Turn On / Off. Dimmed while the AC is off (choosing a mode turns it on).
+     Leaving Cool, or changing the fan speed while an option is on, resets the option to Normal (as the remote does); Comfort sets the blower to Low, Single User sets swing Up and Down. */
   ac(p) {
-    const el = document.createElement("div"), E = p.entity, cfg = { type: "ac", entity: E }, W = innerWidth >= 800 ? 760 : 0;
-    const sec = (cls, t, L, g) => `<div class="ig ${g}"><div class="sec">${t}</div>${segHtml(cls, L)}</div>`;
-    el.innerHTML = `<div class="sub"></div><div class="ld ird">
-      <div><div class="bv"></div><div class="pill sld fat" role="slider" aria-label="Temperature" aria-valuemin="${AC_T[0]}" aria-valuemax="${AC_T[1]}"><div class="fl"></div><ha-icon></ha-icon></div>
-        <div class="tpm"><button class="rb press" data-d="-1" aria-label="Cooler"><ha-icon icon="mdi:minus"></ha-icon></button><button class="rb press" data-d="1" aria-label="Warmer"><ha-icon icon="mdi:plus"></ha-icon></button></div></div>
-      <div class="opts">
-        ${sec("am", "Mode", AC_MODES.map((m) => m[1]), "")}
-        ${sec("af", "Fan Speed", AC_FAN.map((m) => m[1]), "dg")}
-        ${sec("as", "Swing", AC_SWING.map((m) => m[1]), "dg")}
-        ${p.option ? sec("ao", "Cool Option", AC_OPT, "og") : ""}
-        ${p.timer ? `<div class="group"><button class="row btn" data-a="timer"><span class="lbl">Turn Off After</span><span class="val tv"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button></div>` : ""}
-        <button class="pw press"><ha-icon icon="mdi:power"></ha-icon><span></span></button>
-      </div></div>`;
-    const $ = (s) => el.querySelector(s), call = (svc, d) => IR.call("climate", svc, { entity_id: E, ...d });
-    let block = 0, drag = false, on = false, tCur = 24, tT = null, rs = null, pg = null;
-    // v4.24.3: after a tap the sheet ignores HA for 2.5 s (no jumping back), then re-reads it. The board answers in well under a second,
-    // so that answer arrived inside the window, was skipped, and nothing repainted: turning the AC on left the sheet showing Off.
+    const el = document.createElement("div"), E = p.entity, cfg = { type: "ac", entity: E }, W = innerWidth >= 960 ? 920 : innerWidth >= 800 ? 760 : 0;
+    const grp = (cls, t, L) => `<div class="ig ${cls}"><div class="sec">${t}</div>${segHtml(cls, L)}</div>`;
+    el.innerHTML = `<div class="sub"></div><div class="acg">
+      <div class="tpc"><button class="rb xl press" data-d="1" aria-label="Warmer"><ha-icon icon="mdi:plus"></ha-icon></button><div class="tv2" aria-live="polite"></div><button class="rb xl press" data-d="-1" aria-label="Cooler"><ha-icon icon="mdi:minus"></ha-icon></button></div>
+      <div class="acr">${grp("am", "Mode", AC_MODES.map((m) => m[1]))}${grp("af", "Fan Speed", AC_FAN.map((m) => m[1]))}${grp("as", "Swing", AC_SWING.map((m) => m[1]))}${p.option ? grp("ao", "Cool Option", AC_OPT) : ""}
+        <div class="acf">${p.timer ? `<div class="group tg"><button class="row btn" data-a="timer"><span class="lbl">Turn Off After</span><span class="val tv"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button></div>` : ""}
+        <button class="pw pwb press"><ha-icon icon="mdi:power"></ha-icon><span></span></button></div></div></div>`;
+    const $ = (s) => el.querySelector(s), call = (svc, d) => IR.call(E, "climate", svc, { entity_id: E, ...d });
+    const v = { on: false, mode: "cool", t: 24, fan: 0, swing: 0, opt: 0 };
+    let block = 0, tT = null, rs = null, pg = null;
+    // after a tap the sheet ignores HA for 2.5 s (no jumping back), then re-reads it (v4.24.3)
     const settle = () => { block = Date.now() + 2500; clearTimeout(rs); rs = setTimeout(() => Panel.hass && pg.sync(Panel.hass), 2600); };
-    const paintOn = (mode) => { // everything that depends on power; also run optimistically by the power button
-      $(".pw").classList.toggle("on", on); $(".pw span").textContent = on ? "Turn Off" : "Turn On";
-      [".pill", ".tpm", ...el.querySelectorAll(".dg")].forEach((x) => (typeof x === "string" ? $(x) : x).classList.toggle("dim2", !on));
-      $(".og")?.classList.toggle("dim2", !on); $(".og")?.classList.toggle("soft", on && mode !== "cool"); // an option switches the AC to Cool
-      setSeg("am", on ? AC_MODES.findIndex((m) => m[0] === mode) : -1);
-      const ic = $(".pill ha-icon"), icon = AC_ICON[on ? mode : "off"] || AC_ICON.off; if (ic.getAttribute("icon") !== icon) ic.setAttribute("icon", icon);
-      const c = AC_TINT[mode]; $(".ird").style.setProperty("--lc", on && c ? c : "transparent");
-      showT(tCur);
+    const setSeg = (cls, i) => { const g = $(`.${cls}`); if (!g) return; g.style.setProperty("--i", Math.max(i, 0)); g.classList.toggle("dis", i < 0); g.querySelectorAll("button").forEach((b, k) => b.classList.toggle("sel", k === i)); };
+    const paint = () => {
+      const tint = v.on ? AC_TINT[v.mode] || AC_TINT.cool : AC_TINT.cool, acg = $(".acg");
+      acg.style.setProperty("--tn", tint); acg.classList.toggle("off", !v.on);
+      $(".tv2").textContent = `${v.t}°`;
+      $("[data-d='1']").classList.toggle("lim", v.t >= AC_T[1]); $("[data-d='-1']").classList.toggle("lim", v.t <= AC_T[0]);
+      setSeg("am", v.on ? AC_MODES.findIndex((m) => m[0] === v.mode) : -1);
+      setSeg("af", v.fan); setSeg("as", v.swing);
+      const ao = $(".ao"); if (ao) { ao.style.display = v.mode === "cool" ? "" : "none"; setSeg("ao", v.opt); }
+      $(".pw").classList.toggle("on", !v.on); $(".pw span").textContent = v.on ? "Turn Off" : "Turn On";
     };
-    const setSeg = (cls, i) => { const g = $(`.${cls}`); if (!g) return; g.style.setProperty("--i", Math.max(i, 0)); g.classList.toggle("dis", i < 0); };
-    const span = AC_T[1] - AC_T[0];
-    const showT = (t) => { tCur = t; $(".pill .fl").style.transform = `scaleY(${(t - AC_T[0] + 1) / (span + 1)})`; $(".bv").textContent = on ? `${t}°` : "Off"; $(".pill").setAttribute("aria-valuenow", t); };
-    const sendT = () => { clearTimeout(tT); tT = setTimeout(() => call("set_temperature", { temperature: tCur }), 500); }; // −/+ taps in a row send one IR frame
-    bindSlider($(".pill"), {
-      axis: "y", get: () => ((tCur - AC_T[0]) / span) * 100,
-      onInput: (v) => { drag = true; const t = clamp(Math.round(AC_T[0] + (v / 100) * span), AC_T[0], AC_T[1]); if (t !== tCur) haptic(); showT(t); },
-      onCommit: (v, final) => { if (!final) return; drag = false; settle(); sendT(); },
+    const flushT = () => { if (tT == null) return; clearTimeout(tT); tT = null; const cur = Panel.hass?.states[E]?.attributes.temperature; if (Math.round(cur) !== v.t) call("set_temperature", { temperature: v.t }); };
+    const sendT = () => { clearTimeout(tT); tT = setTimeout(flushT, 500); };
+    el.querySelectorAll("[data-d]").forEach((b) => b.addEventListener("click", () => {
+      const t = clamp(v.t + +b.dataset.d, AC_T[0], AC_T[1]); if (t === v.t) return; // at 16 / 30 nothing changes and nothing is sent
+      haptic(); settle(); v.t = t; paint(); sendT();
+    }));
+    const seg = (cls, L, fn) => el.querySelectorAll(`.${cls} button`).forEach((b) => b.addEventListener("click", () => { const i = +b.dataset.i; haptic(); settle(); fn(i, L[i]); paint(); }));
+    seg("am", AC_MODES, (i, [m]) => { if (v.on && v.mode === m) return; v.on = true; v.mode = m; if (m !== "cool") v.opt = 0; call("set_hvac_mode", { hvac_mode: m }); });
+    seg("af", AC_FAN, async (i, [f]) => {
+      if (v.on === false || v.fan === i && !v.opt) return; const reset = v.opt; v.fan = i; v.opt = 0;
+      if (reset && p.option) await IR.call(E, "select", "select_option", { entity_id: p.option, option: "Normal" });
+      call("set_fan_mode", { fan_mode: f });
     });
-    el.querySelectorAll("[data-d]").forEach((b) => b.addEventListener("click", () => { haptic(); settle(); showT(clamp(tCur + +b.dataset.d, AC_T[0], AC_T[1])); sendT(); }));
-    const segs = [["am", AC_MODES, (v) => call("set_hvac_mode", { hvac_mode: v })], ["af", AC_FAN, (v) => call("set_fan_mode", { fan_mode: v })],
-      ["as", AC_SWING, (v) => call("set_swing_mode", { swing_mode: v })], ["ao", AC_OPT.map((o) => [o]), (v) => IR.call("select", "select_option", { entity_id: p.option, option: v })]];
-    segs.forEach(([cls, L, fn]) => el.querySelectorAll(`.${cls} button`).forEach((b) => b.addEventListener("click", () => { haptic(); settle(); setSeg(cls, +b.dataset.i); if (cls === "am") { on = true; paintOn(L[+b.dataset.i][0]); } fn(L[+b.dataset.i][0]); })));
-    $("[data-a=timer]")?.addEventListener("click", () => { haptic(); Sheet.push({ type: "irtimer", entity: p.timer, wide: W }); });
-    $(".pw").addEventListener("click", () => { haptic(); settle(); on = !on; paintOn(IR.lastMode()); IR.power(cfg, on); });
-    return pg = { title: p.title || "Air Conditioner", el, wide: W, destroy() { clearTimeout(tT); clearTimeout(rs); }, sync(hass) {
+    seg("as", AC_SWING, (i, [s]) => { if (!v.on || v.swing === i) return; v.swing = i; call("set_swing_mode", { swing_mode: s }); });
+    if (p.option) seg("ao", AC_OPT.map((o) => [o]), (i, [o]) => {
+      if (!v.on || v.opt === i) return; v.opt = i; if (i === 1) v.fan = 1; if (i === 2) v.swing = 1;
+      IR.call(E, "select", "select_option", { entity_id: p.option, option: o });
+    });
+    $("[data-a=timer]")?.addEventListener("click", () => { if (!v.on) return; haptic(); Sheet.push({ type: "irtimer", entity: p.timer, dev: E, wide: W }); });
+    $(".pw").addEventListener("click", () => { haptic(); settle(); v.on = !v.on; paint(); IR.setPower(cfg, v.on); });
+    return pg = { title: p.title || "AC", el, wide: W, destroy() { flushT(); clearTimeout(rs); }, sync(hass) {
       const st = hass.states[E]; if (!st) return;
-      const a = st.attributes, idle = Date.now() > block, left = IR.left(hass, p.left);
-      $(".sub").textContent = IR.bad(st) ? "No Response" : left ? `Turns off in ${left}` : "";
-      if (!idle) return;
-      on = IR.isOn(cfg, st); if (on) IR.lastMode(st.state);
-      if (!drag && a.temperature != null) tCur = Math.round(a.temperature);
-      paintOn(st.state);
-      setSeg("af", AC_FAN.findIndex((m) => m[0] === a.fan_mode));
-      setSeg("as", AC_SWING.findIndex((m) => m[0] === a.swing_mode));
-      if (p.option) setSeg("ao", st.state === "cool" ? AC_OPT.indexOf(hass.states[p.option]?.state) : -1);
-      if (p.timer) $(".tv").textContent = timerLabel(hass.states[p.timer]?.state);
+      const a = st.attributes, left = IR.short(IR.left(hass, p.left)), bad = IR.bad(st), on = IR.isOn(cfg, st);
+      const sub = bad ? "Not responding" : IR.pending(E) ? "Sending…" : !on ? "Off" : `${st.state === "fan_only" ? "Fan only" : `${AC_VERB[st.state] || "Cooling to"} ${Math.round(a.temperature)}°`}${left ? `. Off in ${left}` : ""}`;
+      if ($(".sub").textContent !== sub) $(".sub").textContent = sub;
+      $(".tv").textContent = left && on ? `${left} left` : "Never";
+      $(".tg")?.classList.toggle("dim2", !on);
+      el.classList.toggle("na", bad);
+      if (Date.now() < block) return;
+      v.on = on; if (on) { v.mode = st.state; IR.lastMode(st.state); }
+      if (a.temperature != null) v.t = clamp(Math.round(a.temperature), AC_T[0], AC_T[1]);
+      v.fan = AC_FAN.findIndex((m) => m[0] === a.fan_mode); v.swing = AC_SWING.findIndex((m) => m[0] === a.swing_mode);
+      v.opt = p.option && st.state === "cool" ? Math.max(0, AC_OPT.indexOf(hass.states[p.option]?.state)) : 0;
+      paint();
     } };
   },
 
-  /* v4.24 Fan (Atomberg, over IR): five-step speed column, Boost / Sleep (the remote's mode buttons: one IR code each, no state), off-timer, power. */
+  /* v4.25 Fan (Atomberg, over IR), design FanSheet2: five-step speed bar, Boost / Sleep (exclusive, tap again to leave, turning one on powers the fan on, picking a speed clears it),
+     Turn Off After, Turn On / Off. Boost / Sleep have no state on the fan: the remote's buttons are toggles with no feedback, so the panel keeps the assumed mode in
+     input_select.panel_fan_mode (packages/panel.yaml; cleared by an automation when the fan turns off or its speed changes). */
   fan(p) {
     const el = document.createElement("div"), E = p.entity, cfg = { type: "fan", entity: E };
-    const mb = (ent, icon, n) => ent ? `<button class="scene press" data-b="${esc(ent)}"><div class="si"><ha-icon icon="${icon}"></ha-icon></div><div class="sn">${n}</div></button>` : "";
-    el.innerHTML = `<div class="sub"></div><div class="ld ird fanD">
-      <div><div class="bv"></div><div class="steps" role="radiogroup" aria-label="Speed">${[1, 2, 3, 4, 5].map((n) => `<button data-n="${n}" role="radio" aria-label="Speed ${n}"></button>`).join("")}</div></div>
-      <div class="opts">
-        <div class="irb">${mb(p.boost, "mdi:fan-plus", "Boost")}${mb(p.sleep, "mdi:power-sleep", "Sleep")}</div>
-        ${p.timer ? `<div class="group"><button class="row btn" data-a="timer"><span class="lbl">Turn Off After</span><span class="val tv"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button></div>` : ""}
-        <button class="pw press"><ha-icon icon="mdi:power"></ha-icon><span></span></button>
-      </div></div>`;
+    const mb = (k, icon, n) => (p[k] ? `<button class="mdb press" data-m="${n}" aria-pressed="false"><ha-icon icon="${icon}"></ha-icon><span class="mn">${n}</span><span class="ms"></span></button>` : "");
+    el.innerHTML = `<div class="sub"></div><div class="fgd">
+      <div class="fl2"><div class="sn2"><b></b><span> of 5</span></div><div class="steps" role="radiogroup" aria-label="Speed">${[1, 2, 3, 4, 5].map((n) => `<button data-n="${n}" role="radio" aria-label="Speed ${n} of 5"></button>`).join("")}</div></div>
+      <div class="fr"><div class="mds">${mb("boost", "mdi:fan-plus", "Boost")}${mb("sleep", "mdi:power-sleep", "Sleep")}</div>
+        <div class="acf fcf">${p.timer ? `<div class="group tg"><button class="row btn" data-a="timer"><span class="lbl">Turn Off After</span><span class="val tv"></span><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button></div>` : ""}
+        <button class="pw pwb press"><ha-icon icon="mdi:power"></ha-icon><span></span></button></div></div></div>`;
     const $ = (s) => el.querySelector(s);
-    let block = 0, on = false, sp = 0, rs = null, pg = null;
-    const settle = () => { block = Date.now() + 2500; clearTimeout(rs); rs = setTimeout(() => Panel.hass && pg.sync(Panel.hass), 2600); }; // v4.24.3: re-read HA after the window
-    const show = () => {
-      $(".bv").textContent = on ? (sp ? `Speed ${sp}` : "On") : "Off";
-      el.querySelectorAll("[data-n]").forEach((b) => { const x = on && +b.dataset.n <= sp; b.classList.toggle("on", x); b.setAttribute("aria-checked", String(on && +b.dataset.n === sp)); });
-      $(".pw").classList.toggle("on", on); $(".pw span").textContent = on ? "Turn Off" : "Turn On";
+    const v = { on: false, sp: 0, mode: "" };
+    let block = 0, rs = null, pg = null;
+    const settle = () => { block = Date.now() + 2500; clearTimeout(rs); rs = setTimeout(() => Panel.hass && pg.sync(Panel.hass), 2600); };
+    const setMode = (m) => p.mode && Panel.hass?.callService("input_select", "select_option", { entity_id: p.mode, option: m || "None" }, undefined, false)?.catch?.(() => {});
+    const paint = () => {
+      $(".sn2 b").textContent = v.on ? v.sp || "–" : "0";
+      el.querySelectorAll("[data-n]").forEach((b) => { const x = v.on && +b.dataset.n <= v.sp; b.classList.toggle("on", x); b.setAttribute("aria-checked", String(v.on && +b.dataset.n === v.sp)); });
+      el.querySelectorAll("[data-m]").forEach((b) => { const x = v.on && v.mode === b.dataset.m; b.classList.toggle("on", x); b.setAttribute("aria-pressed", String(x)); b.querySelector(".ms").textContent = x ? "On" : "Off"; });
+      $(".fgd").classList.toggle("off", !v.on);
+      $(".pw").classList.toggle("on", !v.on); $(".pw span").textContent = v.on ? "Turn Off" : "Turn On";
     };
-    el.querySelectorAll("[data-n]").forEach((b) => b.addEventListener("click", () => { haptic(); settle(); on = true; sp = +b.dataset.n; show(); IR.call("fan", "set_percentage", { entity_id: E, percentage: sp * 20 }); }));
-    el.querySelectorAll("[data-b]").forEach((b) => b.addEventListener("click", () => { haptic(); b.classList.remove("ran"); void b.offsetWidth; b.classList.add("ran"); IR.call("button", "press", { entity_id: b.dataset.b }); }));
-    $("[data-a=timer]")?.addEventListener("click", () => { haptic(); Sheet.push({ type: "irtimer", entity: p.timer }); });
-    $(".pw").addEventListener("click", () => { haptic(); settle(); on = !on; show(); IR.power(cfg, on); });
+    el.querySelectorAll("[data-n]").forEach((b) => b.addEventListener("click", () => {
+      const n = +b.dataset.n; if (v.on && v.sp === n && !v.mode) return; haptic(); settle(); v.on = true; v.sp = n; v.mode = ""; paint();
+      IR.call(E, "fan", "set_percentage", { entity_id: E, percentage: n * 20 }).then(() => setMode(""));
+    }));
+    el.querySelectorAll("[data-m]").forEach((b) => b.addEventListener("click", async () => {
+      const m = b.dataset.m, was = v.on && v.mode === m; haptic(); settle();
+      const btn = p[m.toLowerCase()], wasOn = v.on; v.mode = was ? "" : m; v.on = true; paint();
+      if (!wasOn) { await IR.call(E, "fan", "turn_on", { entity_id: E }); await new Promise((r) => setTimeout(r, 500)); }
+      await IR.call(E, "button", "press", { entity_id: btn }); settle(); setMode(v.mode);
+    }));
+    $("[data-a=timer]")?.addEventListener("click", () => { if (!v.on) return; haptic(); Sheet.push({ type: "irtimer", entity: p.timer, dev: E }); });
+    $(".pw").addEventListener("click", () => { haptic(); settle(); v.on = !v.on; paint(); IR.setPower(cfg, v.on); });
     return pg = { title: p.title || "Fan", el, destroy() { clearTimeout(rs); }, sync(hass) {
       const st = hass.states[E]; if (!st) return;
-      const left = IR.left(hass, p.left);
-      $(".sub").textContent = IR.bad(st) ? "No Response" : left ? `Turns off in ${left}` : "";
-      if (p.timer) $(".tv").textContent = timerLabel(hass.states[p.timer]?.state);
+      const left = IR.short(IR.left(hass, p.left)), on = IR.isOn(cfg, st), m = IR.fanMode(p, hass), sp = IR.speed(st);
+      const sub = IR.bad(st) ? "Not responding" : IR.pending(E) ? "Sending…" : !on ? "Off" : m ? `${m} mode on` : `On at speed ${sp || "?"} of 5`;
+      if ($(".sub").textContent !== sub) $(".sub").textContent = sub;
+      $(".tv").textContent = left && on ? `${left} left` : "Never";
+      $(".tg")?.classList.toggle("dim2", !on);
       if (Date.now() < block) return;
-      on = IR.isOn(cfg, st); sp = IR.speed(st); show();
+      v.on = on; v.sp = sp; v.mode = on ? m : ""; paint();
     } };
   },
 
@@ -1365,7 +1493,7 @@ const Pages = {
     el.innerHTML = `<div class="group">${opts.map((o) => `<button class="row btn" data-v="${esc(o)}" role="radio"><span class="lbl">${esc(timerLabel(o))}</span><ha-icon class="chk" icon="mdi:check"></ha-icon></button>`).join("")}</div>`;
     let pend = null, pt = 0;
     const paint = (hass) => { const cur = Date.now() < pt ? pend : hass.states[p.entity]?.state; el.querySelectorAll("[data-v]").forEach((b) => { const on = b.dataset.v === cur; b.classList.toggle("sel", on); b.setAttribute("aria-checked", String(on)); }); };
-    el.querySelectorAll("[data-v]").forEach((b) => b.addEventListener("click", () => { haptic(); pend = b.dataset.v; pt = Date.now() + 2500; paint(Panel.hass); IR.call("select", "select_option", { entity_id: p.entity, option: pend }); }));
+    el.querySelectorAll("[data-v]").forEach((b) => b.addEventListener("click", () => { haptic(); pend = b.dataset.v; pt = Date.now() + 2500; paint(Panel.hass); IR.call(p.dev || p.entity, "select", "select_option", { entity_id: p.entity, option: pend }); }));
     return { title: "Turn Off After", el, wide: p.wide, sync: paint };
   },
 
@@ -2153,14 +2281,17 @@ class PanelHeroCard extends PanelBase {
       .wrap { height:100%; display:flex; flex-direction:column; padding: 0 0 6px; box-sizing:border-box; text-shadow: 0 1px 14px var(--wall-shadow, rgba(0,0,0,.1)); }
       /* Lock Screen composition (v4.4): date and clock centred in the column; the battery status sits in the right-hand third */
       .top { display:grid; grid-template-columns: 1fr auto 1fr; align-items:center; height: 48px; }
-      .date { grid-column: 2; font-size: 24px; font-weight: 600; letter-spacing: -.4px; white-space:nowrap; text-align:center; }
+      .dg2 { grid-column: 2; display:flex; align-items:center; gap: 14px; }
+      .date { font-size: 24px; font-weight: 600; letter-spacing: -.4px; white-space:nowrap; text-align:center; }
+      .gear { position:relative; width: 44px; height: 44px; border-radius: 22px; display:flex; align-items:center; justify-content:center; background: var(--wall-fill, rgba(255,255,255,.12)); color: var(--panel-fg, #fff); text-shadow:none; }
+      .gear::after { content:""; position:absolute; inset:-6px; } .gear ha-icon { --mdc-icon-size: 22px; }
       .rt { grid-column: 3; justify-self:end; display:flex; align-items:center; gap: 10px; }
       .bst { display:flex; align-items:center; gap: 8px; font-size: 18px; font-weight: 600; opacity:0; transform: scale(.88); transform-origin: 100% 50%;
              transition: transform var(--dur-smooth) var(--spring-smooth), opacity .3s var(--ease-out); }
       .bst.on { opacity: .92; transform:none; }
       .bst .bat { font-size: 19px; }
       ${BATT_CSS}
-      .time { font-size: 228px; font-weight: 250; letter-spacing: -11px; line-height: .9; margin: 10px 11px 0 0; justify-content:center; user-select:none; -webkit-user-select:none;
+      .time { font-size: 196px; font-weight: 250; letter-spacing: -8px; line-height: .9; margin: 10px 11px 0 0; justify-content:center; user-select:none; -webkit-user-select:none;
               text-shadow: 0 4px 24px var(--wall-shadow, rgba(0,0,0,.10)); display:flex; }
       .time .dg { display:inline-block; transition: transform var(--dur-smooth) var(--spring-smooth), opacity .35s var(--ease-out); }
       .time .dg.out { transform: translateY(-28%); opacity: 0; transition: transform .2s var(--ease-in), opacity .18s var(--ease-in); }
@@ -2174,7 +2305,7 @@ class PanelHeroCard extends PanelBase {
       .wd .muted { font-weight: 500; font-size: 17px; }
     </style>
     <div class="wrap">
-      <div class="top"><div class="date"></div><div class="rt"><div class="bst" aria-hidden="true">${battGlyph()}</div></div></div>
+      <div class="top"><div class="dg2"><div class="date"></div><button class="gear press" aria-label="Settings"><ha-icon icon="mdi:cog-outline"></ha-icon></button></div><div class="rt"><div class="bst" aria-hidden="true">${battGlyph()}</div></div></div>
       <div class="time" role="timer"><span class="hh"></span><span class="colon">:</span><span class="mm"></span></div>
       <div class="wx${this._config.weather ? "" : " off"}"><ha-icon></ha-icon><div class="wt"></div><div class="wd"><div class="cond"></div><div class="muted hl"></div></div></div>
     </div>`;
@@ -2183,6 +2314,7 @@ class PanelHeroCard extends PanelBase {
     const settings = (r) => Sheet.open(page, r, "top"); // v4.18.3: drops down from the top
     EdgePull.ensure(page); // v4.21: swipe down from the top edge
     bindPress($(".time"), { onLong: settings, longMs: 600 });
+    $(".gear").addEventListener("click", () => { haptic(); if (!Sheet.isOpen) Sheet.open(page, $(".gear").getBoundingClientRect()); }); // v4.25: the gear next to the date
     const w = this._config.weather;
     if (w) this._ud = subscribeForecast(this._hass, w, "daily", (d) => { this._daily = d; this._update(); });
     this._clock(true);
@@ -2361,34 +2493,67 @@ class PanelForecastCard extends PanelBase {
 
 /* ---------- lights section: "Lights · N On" label + lamp tiles (tap = toggle, drag = brightness, hold = controls). Scenes are in Settings (v4.22.3) ----------
    v4.24: `title` (Bedroom) and `climate` (the IR AC + fan tiles: tap = on/off, hold = their sheet); with more than 2 tiles they are small squares in one row. */
+/* v4.25 Bedroom row (design Main2 / TileStates): header with the on-count, Night and All Off; four 196 px tiles */
+const BT_CSS = `
+  .wrap { height:100%; display:flex; flex-direction:column; gap: 12px; }
+  .hd { display:flex; align-items:center; justify-content:space-between; height: 44px; }
+  .hd .l { display:flex; align-items:baseline; gap: 10px; padding-left: 6px; }
+  .hd .t { font-size: 22px; font-weight: 600; letter-spacing: -.3px; } .hd .s { font-size: 17px; font-weight: 500; }
+  .hb { display:flex; gap: 10px; }
+  .pill2 { height: 44px; padding: 0 18px; border-radius: 22px; display:flex; align-items:center; gap: 8px; font-size: 16px; font-weight: 600; background: var(--wall-fill, rgba(255,255,255,.12)); color: var(--panel-fg, #fff); }
+  .pill2 ha-icon { --mdc-icon-size: 18px; }
+  .grid { flex: 0 0 auto; display:grid; gap: 12px; }
+  .bt { height: 196px; padding: 14px; border-radius: 24px; display:flex; flex-direction:column; justify-content:space-between; cursor:pointer; touch-action: manipulation;
+        background: var(--bt-off, rgba(255,255,255,.06)); box-shadow: inset 0 0 0 1px var(--bt-off-ring, rgba(255,255,255,.1)); transition: background-color .25s var(--ease-out), box-shadow .25s var(--ease-out), transform var(--dur-snappy) var(--spring-snappy); }
+  .bt.light { touch-action: none; }
+  .bt.on { background: var(--bt-on, rgba(255,255,255,.22)); box-shadow: inset 0 0 0 1px var(--bt-on-ring, rgba(255,255,255,.34)); }
+  .bt.sending { background: var(--bt-send, rgba(255,255,255,.14)); }
+  .bt.na .st { font-size: 14px; }
+  .bt.na { box-shadow: none; border: 1px dashed var(--card-fg-3, rgba(255,255,255,.3)); color: var(--card-fg-2); }
+  .bt.press.drag { transform: scale(1.02); }
+  .tt { display:flex; justify-content:space-between; align-items:flex-start; }
+  .bt .ic { width: 44px; height: 44px; border-radius: 22px; display:flex; align-items:center; justify-content:center; background: var(--card-fill-2, rgba(255,255,255,.12)); color: var(--card-fg-2);
+            transition: background-color .35s var(--ease-out), color .35s var(--ease-out), box-shadow .35s var(--ease-out); }
+  .bt.on:not(.na):not(.bar0) .ic { background: var(--ic); color: #1c1c1e; box-shadow: 0 0 10px color-mix(in srgb, var(--ic) 30%, transparent); }
+  .bt.na .ic { background: var(--ic); color: var(--ic-ink); }
+  .bt .ic ha-icon { --mdc-icon-size: 22px; }
+  .bt.fan .ic ha-icon { --mdc-icon-size: 24px; }
+  .bt .chev { --mdc-icon-size: 20px; margin-top: 4px; opacity: .55; }
+  .bt .tx { min-width:0; }
+  .bt .nm { font-size: 17px; font-weight: 600; line-height: 22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bt .st { font-size: 15px; font-weight: 500; line-height: 20px; color: var(--card-fg-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bt.on .st { color: var(--bt-on-st, rgba(255,255,255,.8)); }
+  .bar { display:flex; gap: 3px; height: 6px; margin-top: 10px; transition: opacity .25s var(--ease-out); }
+  .bar i { flex: 1 0 0; height: 6px; border-radius: 3px; background: var(--card-fill, rgba(255,255,255,.2)); }
+  .bt.light .bar i:first-child { background: var(--card-strong, #fff); } .bt.light .bar i:last-child { flex: 100 0 0; }
+  .bt.fan .bar i.f { background: var(--card-strong, #fff); }
+  .bt.bar0 .bar, .bt.na .bar, .bt.sending .bar { opacity: 0; }
+  .tm { display:none; align-items:center; gap: 5px; margin-top: 6px; height: 16px; font-size: 14px; font-weight: 600; line-height: 16px; color: var(--bt-on-st, var(--card-fg-2)); }
+  .tm { white-space:nowrap; } .tm.on { display:flex; } .tm ha-icon { --mdc-icon-size: 14px; }
+  .bt.ac .tx { min-height: 64px; }
+`;
 class PanelLightsCard extends PanelBase {
   _build() {
-    const L = this._config.lights || [], C = this._config.climate || [], n = L.length + C.length, sq = n > 2;
+    const L = this._config.lights || [], C = this._config.climate || [];
     LIGHTS.scenes = this._config.scenes || []; // v4.22.3: the scenes live in Settings
-    this._root.innerHTML = `<style>${HOST}${GLASS}${TILE_CSS}
-      .wrap { height:100%; display:flex; flex-direction:column; gap: 10px; }
-      .hd { display:flex; align-items:center; gap: 4px; height: 44px; padding: 0 6px; align-self:flex-start; border-radius: 22px; }
-      .hd .t { font-size: 22px; font-weight: 700; letter-spacing: -.4px; }
-      .hd ha-icon { --mdc-icon-size: 26px; opacity: .6; margin-top: 1px; }
-      .hd .s { font-size: 17px; font-weight: 500; margin-left: 8px; }
-      .grid { flex: 0 0 auto; display:grid; grid-template-columns: repeat(${Math.min(n, this._config.columns || 2)}, minmax(0, 1fr)); gap: ${sq ? 14 : 27}px; } /* v4.8.6: = the visible column gutter (grid-gap 18 + layout-card card margins ~ 27 px), so the tile split matches the page rhythm */
-      .lamp { height: var(--tile-h, 104px); } /* v4.7: fixed size, never stretched (Home tiles). v4.14: 136 -> 104 (the lights row 190 -> 158) so Now Playing can stack the song under the art */
-    </style>
-    <div class="wrap"><div class="hd"><span class="t">${esc(this._config.title || "Lights")}</span><span class="s muted"></span></div>
-      <div class="grid"></div></div>`;
+    Bed.cfg = this._config; LIGHTS.lights = L;
+    this._root.innerHTML = `<style>${HOST}${GLASS}${BT_CSS}</style>
+    <div class="wrap"><div class="hd"><div class="l"><span class="t">${esc(this._config.title || "Bedroom")}</span><span class="s muted"></span></div>
+      <div class="hb"><button class="pill2 press" data-a="night" aria-label="Night: lights off"><ha-icon icon="mdi:weather-night"></ha-icon>Night</button><button class="pill2 press" data-a="all" aria-label="All Off"><ha-icon icon="mdi:power"></ha-icon>All Off</button></div></div>
+      <div class="grid" style="grid-template-columns: repeat(${Math.min(L.length + C.length, this._config.columns || 4)}, minmax(0, 1fr))"></div></div>`;
     const $ = (s) => this._root.querySelector(s);
-    // v4.22.3: the header is a plain label. Scenes moved to Settings, so a Lights sheet would only repeat these tiles (Pages.lights stays for the URL/config).
-    this._tiles = [...L.map((l) => lampTile(l, { sq, onOpen: (r) => Sheet.open({ type: "light", ...l }, r) })),
-      ...C.map((c) => irTile(c, { onOpen: (r) => Sheet.open({ ...c }, r) }))];
+    this._tiles = [...L.map((l) => bedTile({ ...l, type: "light" }, { onOpen: (r) => Sheet.open({ type: "light", ...l }, r) })),
+      ...C.map((c) => bedTile(c, { onOpen: (r) => Sheet.open({ ...c }, r) }))];
     this._tiles.forEach((t) => $(".grid").appendChild(t));
+    const act = (fn) => () => { haptic(); if (Panel.hass) fn(Panel.hass); };
+    $("[data-a=night]").addEventListener("click", act((h) => Bed.night(h)));
+    $("[data-a=all]").addEventListener("click", act((h) => Bed.allOff(h)));
   }
   _update() {
     if (!this._built) return;
     MusicSync.tick(this._hass, this._config.music_sync);
     this._tiles.forEach((t) => t.update(this._hass));
-    const n = (this._config.lights || []).filter((l) => this._hass.states[l.entity]?.state === "on").length
-      + (this._config.climate || []).filter((c) => IR.isOn(c, this._hass.states[c.entity])).length;
-    const s = n ? `${n} On` : "All Off", el = this._root.querySelector(".hd .s");
+    const n = Bed.count(this._hass), s = n ? `${n} on` : "All off", el = this._root.querySelector(".hd .s");
     if (el.textContent !== s) el.textContent = s;
   }
 }
