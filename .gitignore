@@ -10,3 +10,6 @@ screens/
 # ESPHome build cache + Wi-Fi secrets
 esphome/.esphome/
 esphome/secrets.yaml
+
+# personal work log
+LOG.md
