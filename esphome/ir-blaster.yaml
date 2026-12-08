@@ -1,0 +1,188 @@
+# Bedroom IR blaster: Samsung AC + Atomberg fan, on the white storage unit.
+# Wiring (ESP32-WROOM-32 38-pin DevKit, all jumpers F-F):
+#   TX-AC  (KY-005)  S -> G25   - -> GND
+#   TX-fan (KY-005)  S -> G26   - -> GND
+#   RX (IR Receiver) OUT -> G27   VCC -> 3V3   GND -> GND
+# Flash over USB:  esphome run ir-blaster.yaml --device /dev/cu.usbserial-0001
+# Later updates go over Wi-Fi (OTA).
+
+substitutions:
+  fan_addr: "0xF300"   # Atomberg remote, captured 2026-12-08
+
+esphome:
+  name: ir-blaster
+  friendly_name: IR Blaster
+
+esp32:
+  board: esp32dev
+
+external_components:
+  # samsung with the remote's measured 3 ms section gap + lead pulse (stock uses 2 ms)
+  - source:
+      type: local
+      path: components
+    components: [samsung]
+
+logger:
+  level: DEBUG
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "IR-Blaster Setup"
+    password: !secret ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+
+globals:
+  # ignore our own IR bouncing back into the receiver
+  - id: last_tx_ms
+    type: uint32_t
+    initial_value: "0"
+  # set while a fan state change came from the physical remote (don't re-send it)
+  - id: from_remote
+    type: bool
+    initial_value: "false"
+
+remote_transmitter:
+  - id: tx_ac
+    pin: GPIO25
+    carrier_duty_percent: 50%
+    rmt_symbols: 64
+  - id: tx_fan
+    pin: GPIO26
+    carrier_duty_percent: 50%
+    rmt_symbols: 64
+
+remote_receiver:
+  id: rx
+  pin:
+    number: GPIO27
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+  rmt_symbols: 384
+  tolerance: 25%
+  idle: 15ms          # below the 17.8 ms lead gap of the Samsung remote
+  dump: nec
+  on_nec:
+    then:
+      - lambda: |-
+          if (x.address != ${fan_addr}) return;
+          if (millis() - id(last_tx_ms) < 800) return;   // our own echo
+          auto f = id(bedroom_fan);
+          id(from_remote) = true;
+          switch (x.command) {
+            case 0x6E91: {   // power (toggle)
+              auto c = f->toggle(); c.perform(); break; }
+            case 0x748B: { auto c = f->turn_on(); c.set_speed(1); c.perform(); break; }
+            case 0x6F90: { auto c = f->turn_on(); c.set_speed(2); c.perform(); break; }
+            case 0x758A: { auto c = f->turn_on(); c.set_speed(3); c.perform(); break; }
+            case 0x6C93: { auto c = f->turn_on(); c.set_speed(4); c.perform(); break; }
+            case 0x7788: { auto c = f->turn_on(); c.set_speed(5); c.perform(); break; }
+            default: break;
+          }
+          id(from_remote) = false;
+
+script:
+  - id: fan_send
+    mode: queued
+    parameters:
+      cmd: int
+    then:
+      - lambda: id(last_tx_ms) = millis();
+      - remote_transmitter.transmit_nec:
+          transmitter_id: tx_fan
+          address: ${fan_addr}
+          command: !lambda return (uint16_t) cmd;
+      - delay: 300ms
+
+climate:
+  - platform: samsung
+    name: Air Conditioner
+    id: bedroom_ac
+    transmitter_id: tx_ac
+    receiver_id: rx
+
+fan:
+  - platform: template
+    name: Fan
+    id: bedroom_fan
+    speed_count: 5
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - if:
+          condition:
+            lambda: return !id(from_remote);
+          then:
+            - script.execute: { id: fan_send, cmd: 0x6E91 }
+    on_turn_off:
+      - if:
+          condition:
+            lambda: return !id(from_remote);
+          then:
+            - script.execute: { id: fan_send, cmd: 0x6E91 }
+    on_speed_set:
+      - if:
+          condition:
+            lambda: return !id(from_remote) && id(bedroom_fan).state;
+          then:
+            - script.execute:
+                id: fan_send
+                cmd: !lambda |-
+                  static const int codes[] = {0x748B, 0x748B, 0x6F90, 0x758A, 0x6C93, 0x7788};
+                  return codes[std::max(1, std::min(5, x))];
+
+button:
+  - platform: template
+    name: Fan Boost
+    icon: mdi:fan-plus
+    on_press:
+      - script.execute: { id: fan_send, cmd: 0x708F }
+  - platform: template
+    name: Fan Sleep
+    icon: mdi:sleep
+    on_press:
+      - script.execute: { id: fan_send, cmd: 0x718E }
+  - platform: template
+    name: Fan Timer 1h
+    icon: mdi:timer-outline
+    on_press:
+      - script.execute: { id: fan_send, cmd: 0x7A85 }
+  - platform: template
+    name: Fan Timer 2h
+    icon: mdi:timer-outline
+    on_press:
+      - script.execute: { id: fan_send, cmd: 0x7986 }
+  - platform: template
+    name: Fan Timer 3h
+    icon: mdi:timer-outline
+    on_press:
+      - script.execute: { id: fan_send, cmd: 0x6D92 }
+  - platform: template
+    name: Fan Timer 6h
+    icon: mdi:timer-outline
+    on_press:
+      - script.execute: { id: fan_send, cmd: 0x738C }
+  - platform: restart
+    name: Restart
+    entity_category: diagnostic
+
+sensor:
+  - platform: wifi_signal
+    name: Wi-Fi Signal
+    update_interval: 60s
+    entity_category: diagnostic

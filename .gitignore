@@ -6,3 +6,7 @@ dl/
 .claude/
 .panel.env
 screens/
+
+# ESPHome build cache + Wi-Fi secrets
+esphome/.esphome/
+esphome/secrets.yaml

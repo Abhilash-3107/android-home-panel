@@ -1,0 +1,54 @@
+# Bench firmware for the IR blaster: no Wi-Fi, USB logs only.
+#  - first ~20 s after boot: both IR LEDs flash in turn (phone-camera check)
+#  - then: every IR code the receiver sees is printed to the log
+# Wiring: TX-AC S->G25, TX-fan S->G26, RX OUT->G27 / VCC->3V3.
+
+esphome:
+  name: ir-capture
+  on_boot:
+    priority: -100
+    then:
+      - repeat:
+          count: 10
+          then:
+            - logger.log: "LED test: AC LED (G25)"
+            - remote_transmitter.transmit_raw:
+                transmitter_id: tx_ac
+                carrier_frequency: 38kHz
+                code: [8000, -2000, 8000, -2000, 8000]
+            - delay: 1s
+            - logger.log: "LED test: fan LED (G26)"
+            - remote_transmitter.transmit_raw:
+                transmitter_id: tx_fan
+                carrier_frequency: 38kHz
+                code: [8000, -2000, 8000, -2000, 8000]
+            - delay: 1s
+      - logger.log: "LED test done - point a remote at the receiver and press buttons"
+
+esp32:
+  board: esp32dev
+
+logger:
+  level: DEBUG
+
+remote_transmitter:
+  - id: tx_ac
+    pin: GPIO25
+    carrier_duty_percent: 50%
+    rmt_symbols: 64
+  - id: tx_fan
+    pin: GPIO26
+    carrier_duty_percent: 50%
+    rmt_symbols: 64
+
+remote_receiver:
+  pin:
+    number: GPIO27
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+  rmt_symbols: 384
+  tolerance: 25%
+  idle: 15ms
+  dump: all
