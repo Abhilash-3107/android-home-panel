@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.24";
+const PANEL_VERSION = "4.24.1";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -382,7 +382,7 @@ const TILE_CSS = `
               background: var(--card-fill-2, rgba(255,255,255,.16)); transition: background-color .4s var(--ease-out), color .4s var(--ease-out), box-shadow .4s var(--ease-out); }
   .lamp.flat:not(.on) .ic { background: var(--sh-fill-2, rgba(255,255,255,.14)); }
   .lamp .ic ha-icon { --mdc-icon-size: 28px; }
-  .lamp.on .ic { background: var(--lc, var(--on-glyph)); color: var(--on-ink); box-shadow: 0 0 24px var(--lc, transparent); } /* the bulb's real colour (WiZ kelvin / rgb), glowing */
+  .lamp.on .ic { background: var(--lc, var(--on-glyph)); color: var(--on-ink); box-shadow: 0 0 10px color-mix(in srgb, var(--lc, transparent) 30%, transparent); } /* the bulb's real colour (WiZ kelvin / rgb); v4.24.1: a faint halo (was a 24 px full-colour glow, owner: too much shine) */
   .lamp .tx { min-width:0; flex:1; }
   .lamp .nm { font-size: 17px; font-weight: 600; letter-spacing: -.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .lamp .st { font-size: 15px; font-weight: 500; color: var(--muted, rgba(255,255,255,.66)); margin-top: 2px; }
