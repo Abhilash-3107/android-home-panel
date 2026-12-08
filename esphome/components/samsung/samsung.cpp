@@ -41,6 +41,11 @@ static constexpr Field TEMP{11, 4, 0b1111};
 static constexpr Field FAN{12, 1, 0b111};
 static constexpr Field MODE{12, 4, 0b111};
 static constexpr Field POWER_2{13, 4, 0b11};
+// Remote's Cool-mode options (captured 2026-12-08): Comfort forces the blower to Low; Single User (eco) turns swing on
+static constexpr Field SPECIAL{10, 1, 0b111};
+static constexpr uint8_t SPECIAL_NONE = 0b000;
+static constexpr uint8_t SPECIAL_COMFORT = 0b010;
+static constexpr uint8_t SPECIAL_ECO = 0b111;  // "Single User" on the remote
 static constexpr uint8_t POWER_ON = 0b11;
 
 static uint8_t get_field(const uint8_t *state, Field field) { return (state[field.byte] >> field.shift) & field.mask; }
@@ -113,7 +118,8 @@ SamsungClimate::SamsungClimate()
           SAMSUNG_AC_TEMP_MIN, SAMSUNG_AC_TEMP_MAX, 1.0f, true, true,
           {climate::CLIMATE_FAN_AUTO, climate::CLIMATE_FAN_LOW, climate::CLIMATE_FAN_MEDIUM, climate::CLIMATE_FAN_HIGH},
           {climate::CLIMATE_SWING_OFF, climate::CLIMATE_SWING_VERTICAL, climate::CLIMATE_SWING_HORIZONTAL,
-           climate::CLIMATE_SWING_BOTH}) {
+           climate::CLIMATE_SWING_BOTH},
+          {climate::CLIMATE_PRESET_NONE, climate::CLIMATE_PRESET_COMFORT, climate::CLIMATE_PRESET_ECO}) {
   progmem_memcpy(this->state_.data(), RESET_STATE, SAMSUNG_AC_STATE_LENGTH);
   // The unit's power state is unknown at boot, so the first "on" command sends a power frame
   set_field(this->state_.data(), POWER_1, 0);
@@ -124,6 +130,26 @@ void SamsungClimate::transmit_state() {
   uint8_t *state = this->state_.data();
   const bool was_on = is_powered_on(state);
   const bool on = this->mode != climate::CLIMATE_MODE_OFF;
+  const uint8_t was_special = get_field(state, SPECIAL);
+
+  // The options only exist in Cool; mirror what the remote does to the blower and swing on entering/leaving them
+  climate::ClimatePreset preset = this->preset.value_or(climate::CLIMATE_PRESET_NONE);
+  if (this->mode != climate::CLIMATE_MODE_COOL && this->mode != climate::CLIMATE_MODE_OFF)
+    preset = climate::CLIMATE_PRESET_NONE;
+  uint8_t special = SPECIAL_NONE;
+  if (preset == climate::CLIMATE_PRESET_COMFORT) {
+    special = SPECIAL_COMFORT;
+    this->fan_mode = climate::CLIMATE_FAN_LOW;
+  } else if (preset == climate::CLIMATE_PRESET_ECO) {
+    special = SPECIAL_ECO;
+    if (was_special != SPECIAL_ECO)
+      this->swing_mode = climate::CLIMATE_SWING_VERTICAL;
+  } else {
+    preset = climate::CLIMATE_PRESET_NONE;
+    if (was_special == SPECIAL_COMFORT)
+      this->fan_mode = climate::CLIMATE_FAN_AUTO;
+  }
+  this->preset = preset;
 
   if (on) {
     progmem_memcpy(state, RESET_STATE, SAMSUNG_AC_STATE_LENGTH);
@@ -134,6 +160,7 @@ void SamsungClimate::transmit_state() {
   set_field(state, TEMP, temp - SAMSUNG_AC_TEMP_MIN);
   set_field(state, SWING, to_code(SWINGS, this->swing_mode));
   set_field(state, FAN, to_code(FANS, this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO)));
+  set_field(state, SPECIAL, special);
   set_field(state, POWER_1, on ? POWER_ON : 0);
   set_field(state, POWER_2, on ? POWER_ON : 0);
 
@@ -220,6 +247,16 @@ bool SamsungClimate::on_receive(remote_base::RemoteReceiveData data) {
   this->swing_mode = from_code<climate::ClimateSwingMode>(SWINGS, get_field(state, SWING));
   this->target_temperature = get_field(state, TEMP) + SAMSUNG_AC_TEMP_MIN;
   this->fan_mode = from_code<climate::ClimateFanMode>(FANS, get_field(state, FAN));
+  switch (get_field(state, SPECIAL)) {
+    case SPECIAL_COMFORT:
+      this->preset = climate::CLIMATE_PRESET_COMFORT;
+      break;
+    case SPECIAL_ECO:
+      this->preset = climate::CLIMATE_PRESET_ECO;
+      break;
+    default:
+      this->preset = climate::CLIMATE_PRESET_NONE;
+  }
   this->mode =
       is_powered_on(state) ? from_code<climate::ClimateMode>(MODES, get_field(state, MODE)) : climate::CLIMATE_MODE_OFF;
 
