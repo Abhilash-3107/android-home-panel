@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.25.3";
+const PANEL_VERSION = "4.25.4";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -524,7 +524,7 @@ function bedTile(cfg, { onOpen } = {}) {
   const el = document.createElement("div");
   el.className = `bt press glass ${kind}`; el.setAttribute("role", "button"); el.tabIndex = 0;
   const icon = ac ? "mdi:air-conditioner" : fan ? cfg.icon || "mdi:ceiling-fan" : cfg.icon || "mdi:lightbulb";
-  el.innerHTML = `<div class="tt"><span class="ic"><ha-icon icon="${esc(icon)}"${cfg.icon_rotate ? ` style="rotate:${+cfg.icon_rotate}deg"` : ""}></ha-icon></span></div>
+  el.innerHTML = `<div class="tt"><span class="ic"><ha-icon icon="${esc(icon)}"${cfg.icon_rotate ? ` style="rotate:${+cfg.icon_rotate}deg"` : ""}></ha-icon></span>${ac ? '<ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>' : ""}</div>
     <div class="tx"><div class="nm">${esc(cfg.name || ent)}</div><div class="st"></div>
     ${ac ? '<div class="tm"><ha-icon icon="mdi:timer-outline"></ha-icon><span></span></div>' : `<div class="bar">${fan ? "<i></i>".repeat(5) : "<i></i><i></i>"}</div>`}</div>`;
   const ic = el.querySelector(".ic ha-icon"), stEl = el.querySelector(".st"), bar = [...el.querySelectorAll(".bar i")], tm = el.querySelector(".tm");
@@ -2509,6 +2509,7 @@ const BT_CSS = `
   .bt.na .ic { background: var(--ic); color: var(--ic-ink); }
   .bt .ic ha-icon { --mdc-icon-size: 22px; }
   .bt.fan .ic ha-icon { --mdc-icon-size: 24px; }
+  .bt .chev { --mdc-icon-size: 20px; margin-top: 4px; opacity: .55; }
   .bt .tx { min-width:0; }
   .bt .nm { font-size: 17px; font-weight: 600; line-height: 22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .bt .st { font-size: 15px; font-weight: 500; line-height: 20px; color: var(--card-fg-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
