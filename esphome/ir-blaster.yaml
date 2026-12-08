@@ -45,6 +45,11 @@ captive_portal:
 
 web_server:
   port: 80
+  version: 3
+  sorting_groups:
+    - { id: grp_ac, name: "Air Conditioner", sorting_weight: 10 }
+    - { id: grp_fan, name: "Ceiling Fan", sorting_weight: 20 }
+    - { id: grp_sys, name: "System", sorting_weight: 30 }
 
 globals:
   # ignore our own IR bouncing back into the receiver
@@ -55,6 +60,13 @@ globals:
   - id: from_remote
     type: bool
     initial_value: "false"
+  # off-timers: uptime second at which to switch off, 0 = no timer
+  - id: ac_off_at
+    type: uint32_t
+    initial_value: "0"
+  - id: fan_off_at
+    type: uint32_t
+    initial_value: "0"
 
 remote_transmitter:
   - id: tx_ac
@@ -116,6 +128,15 @@ climate:
     id: bedroom_ac
     transmitter_id: tx_ac
     receiver_id: rx
+    web_server: { sorting_group_id: grp_ac, sorting_weight: 1 }
+    on_state:
+      # AC switched off (remote, panel or timer): drop any pending off-timer
+      - if:
+          condition:
+            lambda: return x.mode == climate::CLIMATE_MODE_OFF && id(ac_off_at) != 0;
+          then:
+            - lambda: id(ac_off_at) = 0;
+            - select.set: { id: ac_timer, option: "Off" }
 
 fan:
   - platform: template
@@ -123,6 +144,7 @@ fan:
     id: bedroom_fan
     speed_count: 5
     restore_mode: RESTORE_DEFAULT_OFF
+    web_server: { sorting_group_id: grp_fan, sorting_weight: 1 }
     on_turn_on:
       - if:
           condition:
@@ -130,6 +152,8 @@ fan:
           then:
             - script.execute: { id: fan_send, cmd: 0x6E91 }
     on_turn_off:
+      - lambda: id(fan_off_at) = 0;
+      - select.set: { id: fan_timer, option: "Off" }
       - if:
           condition:
             lambda: return !id(from_remote);
@@ -149,40 +173,155 @@ fan:
 button:
   - platform: template
     name: Fan Boost
+    web_server: { sorting_group_id: grp_fan, sorting_weight: 12 }
     icon: mdi:fan-plus
     on_press:
       - script.execute: { id: fan_send, cmd: 0x708F }
   - platform: template
     name: Fan Sleep
+    web_server: { sorting_group_id: grp_fan, sorting_weight: 13 }
     icon: mdi:sleep
     on_press:
       - script.execute: { id: fan_send, cmd: 0x718E }
   - platform: template
     name: Fan Timer 1h
+    web_server: { sorting_group_id: grp_fan, sorting_weight: 14 }
     icon: mdi:timer-outline
     on_press:
       - script.execute: { id: fan_send, cmd: 0x7A85 }
   - platform: template
     name: Fan Timer 2h
+    web_server: { sorting_group_id: grp_fan, sorting_weight: 15 }
     icon: mdi:timer-outline
     on_press:
       - script.execute: { id: fan_send, cmd: 0x7986 }
   - platform: template
     name: Fan Timer 3h
+    web_server: { sorting_group_id: grp_fan, sorting_weight: 16 }
     icon: mdi:timer-outline
     on_press:
       - script.execute: { id: fan_send, cmd: 0x6D92 }
   - platform: template
     name: Fan Timer 6h
+    web_server: { sorting_group_id: grp_fan, sorting_weight: 17 }
     icon: mdi:timer-outline
     on_press:
       - script.execute: { id: fan_send, cmd: 0x738C }
   - platform: restart
     name: Restart
+    web_server: { sorting_group_id: grp_sys }
     entity_category: diagnostic
 
 sensor:
   - platform: wifi_signal
     name: Wi-Fi Signal
+    web_server: { sorting_group_id: grp_sys }
     update_interval: 60s
     entity_category: diagnostic
+
+select:
+  # The remote's Cool-mode options. Same as the climate's preset; here so it's one tap on the web page.
+  - platform: template
+    name: AC Option
+    id: ac_option
+    icon: mdi:tune-variant
+    options: ["Normal", "Comfort", "Single User"]
+    update_interval: 1s
+    web_server: { sorting_group_id: grp_ac, sorting_weight: 2 }
+    lambda: |-
+      auto p = id(bedroom_ac).preset.value_or(climate::CLIMATE_PRESET_NONE);
+      if (p == climate::CLIMATE_PRESET_COMFORT) return {"Comfort"};
+      if (p == climate::CLIMATE_PRESET_ECO) return {"Single User"};
+      return {"Normal"};
+    set_action:
+      - lambda: |-
+          auto call = id(bedroom_ac).make_call();
+          if (x == "Comfort") {
+            call.set_preset(climate::CLIMATE_PRESET_COMFORT);
+          } else if (x == "Single User") {
+            call.set_preset(climate::CLIMATE_PRESET_ECO);
+          } else {
+            call.set_preset(climate::CLIMATE_PRESET_NONE);
+          }
+          // the options only exist in Cool
+          if (x != "Normal") call.set_mode(climate::CLIMATE_MODE_COOL);
+          call.perform();
+
+  # "Turn off in..." timers, counted on the board (the AC's own timer encoding is unreliable, see docs/IR-BLASTER.md)
+  - platform: template
+    name: AC Off Timer
+    id: ac_timer
+    icon: mdi:timer-outline
+    optimistic: true
+    options: ["Off", "30 min", "1 h", "2 h", "3 h", "4 h", "6 h", "8 h"]
+    initial_option: "Off"
+    web_server: { sorting_group_id: grp_ac, sorting_weight: 3 }
+    set_action:
+      - lambda: |-
+          int m = 0;
+          if (x == "30 min") m = 30; else if (x != "Off") m = atoi(x.c_str()) * 60;
+          id(ac_off_at) = m ? millis() / 1000 + m * 60 : 0;
+          id(ac_left).publish_state(m ? (m >= 60 ? std::to_string(m / 60) + " h" + (m % 60 ? " " + std::to_string(m % 60) + " min" : std::string()) : std::to_string(m) + " min") : "Off");
+  - platform: template
+    name: Fan Off Timer
+    id: fan_timer
+    icon: mdi:timer-outline
+    optimistic: true
+    options: ["Off", "30 min", "1 h", "2 h", "3 h", "4 h", "6 h", "8 h"]
+    initial_option: "Off"
+    web_server: { sorting_group_id: grp_fan, sorting_weight: 8 }
+    set_action:
+      - lambda: |-
+          int m = 0;
+          if (x == "30 min") m = 30; else if (x != "Off") m = atoi(x.c_str()) * 60;
+          id(fan_off_at) = m ? millis() / 1000 + m * 60 : 0;
+          id(fan_left).publish_state(m ? (m >= 60 ? std::to_string(m / 60) + " h" + (m % 60 ? " " + std::to_string(m % 60) + " min" : std::string()) : std::to_string(m) + " min") : "Off");
+
+text_sensor:
+  - platform: template
+    name: AC Turns Off In
+    id: ac_left
+    icon: mdi:timer-sand
+    web_server: { sorting_group_id: grp_ac, sorting_weight: 4 }
+  - platform: template
+    name: Fan Turns Off In
+    id: fan_left
+    icon: mdi:timer-sand
+    web_server: { sorting_group_id: grp_fan, sorting_weight: 9 }
+
+interval:
+  # countdown + switch-off; the remaining time is published once a minute (and on change)
+  - interval: 1s
+    then:
+      - lambda: |-
+          const uint32_t now = millis() / 1000;
+          auto left = [](uint32_t s) {
+            uint32_t m = (s + 59) / 60;
+            if (m < 60) return std::to_string(m) + " min";
+            return std::to_string(m / 60) + " h" + (m % 60 ? " " + std::to_string(m % 60) + " min" : std::string());
+          };
+          if (id(ac_off_at)) {
+            if (now >= id(ac_off_at)) {
+              id(ac_off_at) = 0;
+              auto c = id(bedroom_ac).make_call(); c.set_mode(climate::CLIMATE_MODE_OFF); c.perform();
+              id(ac_timer).publish_state("Off");
+              id(ac_left).publish_state("Off");
+            } else if ((id(ac_off_at) - now) % 60 == 0) {
+              id(ac_left).publish_state(left(id(ac_off_at) - now));
+            }
+          }
+          if (id(fan_off_at)) {
+            if (now >= id(fan_off_at)) {
+              id(fan_off_at) = 0;
+              auto c = id(bedroom_fan).turn_off(); c.perform();
+              id(fan_timer).publish_state("Off");
+              id(fan_left).publish_state("Off");
+            } else if ((id(fan_off_at) - now) % 60 == 0) {
+              id(fan_left).publish_state(left(id(fan_off_at) - now));
+            }
+          }
+  - interval: 5s
+    then:
+      - lambda: |-
+          static bool init = false;
+          if (!init) { init = true; id(ac_left).publish_state("Off"); id(fan_left).publish_state("Off"); }
