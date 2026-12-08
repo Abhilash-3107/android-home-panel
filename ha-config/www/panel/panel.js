@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.25.2";
+const PANEL_VERSION = "4.25.3";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2948,6 +2948,8 @@ class PanelMediaCard extends PanelBase {
       .glass.cmp:not(.flipped):not(.rest) .top { margin-top: auto; padding-top: 16px; gap: 16px; }
       .glass.cmp:not(.flipped):not(.rest) .prog { margin-top: 18px; }
       .glass.cmp:not(.flipped):not(.rest) .ctl { flex:none; margin: 22px 0 auto; }
+      /* v4.25.3: the v4.25 Bedroom row made this card ~80 px shorter, which pushed the trio off the bottom; a smaller art keeps it on the front */
+      .glass.cmp:not(.flipped):not(.rest) .art { width: 184px; height: 184px; }
       .glass.cmp.flipped.rest .top { display:none; }
       .glass.rest .meta { opacity:.75; }
       .glass.rest .vol > ha-icon, .glass.rest .vol .sld { visibility:hidden; }
