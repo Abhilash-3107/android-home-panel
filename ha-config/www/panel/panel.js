@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.25.13";
+const PANEL_VERSION = "4.26";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -466,7 +466,7 @@ function lampTile({ entity, name, icon, icon_rotate }, { flat = false, more = fa
 
 /* ---------- IR blaster (v4.24, redesigned v4.25): bedroom Samsung AC + Atomberg fan, sent by the ESP32 in esphome/ir-blaster.yaml ----------
    IR is one-way: the board tracks the state (and its receiver follows the real remotes), so what the panel shows is the board's assumed state.
-   v4.25 tiles: lamps and fan = tap on/off, hold = sheet; AC = tap opens the sheet. "Sending…" while a command is in flight. */
+   v4.25 tiles: lamps and fan = tap on/off, hold = sheet, drag sideways = brightness / speed 1-5 (fan since v4.26); AC = tap opens the sheet. "Sending…" while a command is in flight. */
 const AC_MODES = [["cool", "Cool"], ["dry", "Dry"], ["fan_only", "Fan"], ["heat_cool", "Auto"]]; // the remote's Heat is not in the design: shown unselected if the remote sets it
 const AC_FAN = [["auto", "Auto"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]];
 const AC_SWING = [["off", "Off"], ["vertical", "Up and Down"], ["horizontal", "Side to Side"], ["both", "Both"]];
@@ -530,6 +530,7 @@ function bedTile(cfg, { onOpen } = {}) {
     ${ac ? '<div class="tm"><ha-icon icon="mdi:timer-outline"></ha-icon><span></span></div>' : `<div class="bar">${fan ? "<i></i>".repeat(5) : "<i></i><i></i>"}</div>`}</div>`;
   const ic = el.querySelector(".ic ha-icon"), stEl = el.querySelector(".st"), bar = [...el.querySelectorAll(".bar i")], tm = el.querySelector(".tm");
   let pendingUntil = 0, block = 0, dragging = false, shown = 0, want = null, lt = null;
+  let fanSp = 0, dragSp = 0, wantSp = 0, wantUntil = 0; // v4.26 fan drag: the speed shown, the one under the finger, the one sent and until when to trust it over HA
   const st0 = () => Panel.hass?.states[ent];
   const bad = () => (kind === "light" ? !st0() || st0().state === "unavailable" : IR.bad(st0()));
   const setBar = (v) => { shown = v; const w = Math.max(v, 3); bar[0].style.flex = `${w} 0 0`; bar[1].style.flex = `${100 - w} 0 0`; };
@@ -555,7 +556,29 @@ function bedTile(cfg, { onOpen } = {}) {
       onCommit: (v, final) => { if (final) { dragging = false; block = Date.now() + 2500; pendingUntil = Date.now() + 2500; haptic(); if (v < BRI_OFF) stopMusic(); setBri(ent, v); } else if (v >= BRI_OFF) setBri(ent, v); },
       onCancel: () => { dragging = false; el.update(Panel.hass); },
     });
-  } else bindPress(el, { onTap: tap, onLong: ac ? undefined : (r) => { if (!bad()) open(r); } });
+  } else if (fan) {
+    /* v4.26: the fan tile drags sideways like the lamps, over its five pips: 1 to 5 (a tap still turns it off). One IR command on release, only if the speed changed. */
+    const pips = (n) => bar.forEach((b, i) => b.classList.toggle("f", i < n));
+    bindTile(el, {
+      onTap: tap, onLong: (r) => { if (!bad()) open(r); }, axis: "x",
+      get: () => (el.classList.contains("on") ? Math.max(fanSp, 1) : 0) * 20,
+      onInput: (v) => {
+        if (bad()) return; // "Not responding": only a tap (= ask again) does something
+        const n = clamp(Math.round(v / 20), 1, 5); dragging = true;
+        if (n !== dragSp && dragSp) haptic();
+        dragSp = n; el.classList.add("on"); el.classList.remove("bar0", "sending"); pips(n); stEl.textContent = `Speed ${n} of 5`;
+      },
+      onCommit: (v, final) => {
+        if (!final || !dragSp) { if (final) dragging = false; return; } // IR is one-way and every frame is a beep: send only the speed the finger let go on
+        const n = dragSp, hass = Panel.hass, st = st0(); dragging = false; dragSp = 0; haptic();
+        if (IR.isOn(cfg, st) && IR.speed(st) === n && !IR.fanMode(cfg, hass)) { el.update(hass); return; }
+        wantSp = n; wantUntil = pendingUntil = Date.now() + 4000;
+        IR.call(ent, "fan", "set_percentage", { entity_id: ent, percentage: n * 20 })
+          .then(() => cfg.mode && Panel.hass?.callService("input_select", "select_option", { entity_id: cfg.mode, option: "None" }, undefined, false)?.catch?.(() => {}));
+      },
+      onCancel: () => { dragging = false; dragSp = 0; el.update(Panel.hass); },
+    });
+  } else bindPress(el, { onTap: tap });
   el.update = (hass) => {
     const st = hass.states[ent], isBad = bad();
     if (dragging) return;
@@ -569,7 +592,12 @@ function bedTile(cfg, { onOpen } = {}) {
     if (isBad) t = "Not responding";
     else if (sending) t = "Sending…";
     else if (kind === "light") { t = shownOn ? lightStatus(st) : "Off"; lvl = shownOn ? briPct(st) : 0; if (on) tint = lightColor(st); }
-    else if (fan) { const m = IR.fanMode(cfg, hass), sp = IR.speed(st); t = !shownOn ? "Off" : m || (sp ? `Speed ${sp} of 5` : "On"); lvl = shownOn ? sp : 0; tint = FAN_TINT; }
+    else if (fan) {
+      const want = Date.now() < wantUntil && !(on && IR.speed(st) === wantSp); if (!want) wantUntil = 0;
+      const m = want ? "" : IR.fanMode(cfg, hass), sp = want ? wantSp : IR.speed(st);
+      t = !shownOn ? "Off" : m || (sp ? `Speed ${sp} of 5` : "On"); lvl = fanSp = shownOn ? sp : 0; tint = FAN_TINT;
+      el.classList.toggle("keep", want);
+    }
     else {
       tint = AC_TINT[st?.state] || "";
       if (!shownOn) t = "Off";
@@ -2517,7 +2545,7 @@ const BT_CSS = `
   .grid { flex: 0 0 auto; display:grid; gap: 12px; }
   .bt { height: 172px; padding: 14px; border-radius: 24px; display:flex; flex-direction:column; justify-content:space-between; cursor:pointer; touch-action: manipulation;
         background: var(--bt-off, rgba(255,255,255,.06)); box-shadow: inset 0 0 0 1px var(--bt-off-ring, rgba(255,255,255,.1)); transition: background-color .25s var(--ease-out), box-shadow .25s var(--ease-out), transform var(--dur-snappy) var(--spring-snappy); }
-  .bt.light { touch-action: none; }
+  .bt.light, .bt.fan { touch-action: none; }
   .bt.on { background: var(--bt-on, rgba(255,255,255,.22)); box-shadow: inset 0 0 0 1px var(--bt-on-ring, rgba(255,255,255,.34)); }
   .bt.sending { background: var(--bt-send, rgba(255,255,255,.14)); }
   .bt.na .st { font-size: 14px; }
@@ -2538,8 +2566,9 @@ const BT_CSS = `
   .bar { display:flex; gap: 3px; height: 6px; margin-top: 10px; transition: opacity .25s var(--ease-out); }
   .bar i { flex: 1 0 0; height: 6px; border-radius: 3px; background: var(--card-fill, rgba(255,255,255,.2)); }
   .bt.light .bar i:first-child { background: var(--card-strong, #fff); } .bt.light .bar i:last-child { flex: 100 0 0; }
+  .bt.fan .bar i { transition: background-color .12s var(--ease-out); }
   .bt.fan .bar i.f { background: var(--card-strong, #fff); }
-  .bt.bar0 .bar, .bt.na .bar, .bt.sending .bar { opacity: 0; }
+  .bt.bar0 .bar, .bt.na .bar, .bt.sending:not(.keep) .bar { opacity: 0; }
   .tm { display:none; align-items:center; gap: 5px; margin-top: 2px; height: 14px; font-size: 14px; font-weight: 600; line-height: 14px; color: var(--bt-on-st, var(--card-fg-2)); }
   .tm { white-space:nowrap; } .tm.on { display:flex; } .tm ha-icon { --mdc-icon-size: 14px; }
   .bt.ac .tx { min-height: 58px; } /* v4.25.9: the timer row takes the bar's slot (10 + 6 px), so the AC's name and status sit on the same lines as the other tiles' */
