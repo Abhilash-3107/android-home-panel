@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.25.10";
+const PANEL_VERSION = "4.25.12";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -1778,8 +1778,11 @@ const Pages = {
 };
 
 const Sheet = {
-  el: null, root: null, stack: [], origin: null,
+  el: null, root: null, stack: [], origin: null, IDLE_MS: 20000, _idleT: null, _down: new Set(),
   get isOpen() { return !!this.el?.classList.contains("open"); },
+  /* v4.25.11 (owner): a sheet closes by itself 20 s after the last touch, whatever the idle face is set to ("Never" included).
+     Every touch, key or wheel restarts the count; nothing closes while a finger is still down (a long slider drag). */
+  _arm() { clearTimeout(this._idleT); if (this.isOpen && !this._down.size) this._idleT = setTimeout(() => { if (this.isOpen && !this._down.size) this.close(); }, this.IDLE_MS); },
   ensure() {
     if (this.el) return;
     this.el = document.createElement("panel-sheet-host");
@@ -1796,6 +1799,9 @@ const Sheet = {
     $(".lead").addEventListener("click", () => { haptic(); this.stack.length > 1 ? this.back() : this.close(); });
     addEventListener("keydown", (e) => { if (e.key === "Escape" && this.isOpen) this.close(); });
     addEventListener("resize", () => this.isOpen && this._fit()); // rotation: the clamp is the window height
+    addEventListener("pointerdown", (e) => { if (e.isPrimary) this._down.clear(); this._down.add(e.pointerId); clearTimeout(this._idleT); }, { capture: true, passive: true }); // a new primary touch: any lost pointer has ended
+    for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, (e) => { this._down.delete(e.pointerId); this._arm(); }, { capture: true, passive: true });
+    for (const ev of ["keydown", "wheel"]) addEventListener(ev, () => this._arm(), { capture: true, passive: true });
     // swipe down to dismiss: follows the finger, release velocity decides
     const sh = $(".sheet"), hd = $("header");
     let y0 = null, samples = [];
@@ -1912,7 +1918,7 @@ const Sheet = {
     Ambient.kick();
     if (held) return;
     sh.classList.remove("drag");
-    requestAnimationFrame(() => { sh.style.setProperty("--dy", "0px"); this.el.classList.add("open"); });
+    requestAnimationFrame(() => { sh.style.setProperty("--dy", "0px"); this.el.classList.add("open"); this._arm(); });
   },
   /* v4.21 pull down from the top edge (Control Center / Notification Center): the sheet starts just above the screen and its
      bottom edge follows the finger 1:1 (rubber band past its resting place); the dim fades in with it. On release, the
@@ -1928,7 +1934,7 @@ const Sheet = {
       sh.style.setProperty("--dy", `${off}px`); dim.style.opacity = String(clamp(dy / hide(), 0, 1));
     };
     dim.style.transition = "none"; set(0); sh.getBoundingClientRect();
-    this.el.classList.add("open");
+    this.el.classList.add("open"); this._arm(); // the pulling finger is down: counts from its release
     // the page can still grow for a few frames (icons, sections arriving): re-anchor every frame, not only on moves,
     // so the bottom edge stays under a resting finger
     let raf = 0; const tick = () => { set(d); raf = requestAnimationFrame(tick); }; raf = requestAnimationFrame(tick);
@@ -1976,6 +1982,7 @@ const Sheet = {
   },
   close(swipe) {
     if (!this.isOpen) return;
+    clearTimeout(this._idleT);
     // v4.25.6: set the way back (and its fade timing) while still open, flush, then close: WebView 131 otherwise kept the
     // open's 80 ms fade for the close (a custom property inside `transition` changed in the same style pass as the target)
     this._toOrigin(swipe); this.root.querySelector(".sheet").getBoundingClientRect();
@@ -2362,7 +2369,7 @@ class PanelHeroCard extends PanelBase {
    Weather sheet (tap), whose forecast is prefetched here. Skeleton shapes while the forecast subscription is connecting. */
 class PanelForecastCard extends PanelBase {
   _onDisconnect() { this._u1?.(); this._u2?.(); this._u1 = this._u2 = null; clearTimeout(this._aqt); clearTimeout(this._fbT); this._wp?.destroy?.(); this._wp = null; }
-  _idle() { clearTimeout(this._fbT); if (this._flipped) this._fbT = setTimeout(() => this._turn(false), 45000); }
+  _idle() { clearTimeout(this._fbT); if (this._flipped) this._fbT = setTimeout(() => this._turn(false), 20000); }
   _turn(to) {
     const g = this._root.querySelector(".glass"); to = to ?? !this._flipped;
     if (this._turning) { this._turnQ = true; return; }
@@ -2636,7 +2643,7 @@ class PanelMediaCard extends PanelBase {
     this._turning = true;
     flipCard(g, to, swap, done);
   }
-  _flipIdle() { clearTimeout(this._fbT); if (this._flipped) this._fbT = setTimeout(() => this._turn(false), 45000); }
+  _flipIdle() { clearTimeout(this._fbT); if (this._flipped) this._fbT = setTimeout(() => this._turn(false), 20000); }
   /* v4.16 the back's library. Loaded only while flipped: Up Next = panel_spotify.queue (per track), Recently Played and Playlists = browse_media
      (SP.list, 5 min cache). Rows play on tap (SP.play); tracks get "Add to Up Next". Covers exist only while their row is on screen. */
   _lib(a, active) {
