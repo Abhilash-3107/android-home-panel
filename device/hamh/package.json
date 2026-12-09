@@ -1,0 +1,14 @@
+{
+  "name": "panel-hamh",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Home Assistant Matter Hub: bridges the bedroom AC and fan to Alexa over Matter, on the LAN. Installed at /opt/hamh in the chroot.",
+  "dependencies": {
+    "@riddix/hamh": "2.1.0"
+  },
+  "overrides": {
+    "minimatch": "9.0.7",
+    "path-to-regexp": "^8.4.0",
+    "glob": "^13.0.0"
+  }
+}

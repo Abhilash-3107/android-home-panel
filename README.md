@@ -94,7 +94,7 @@ per-page audit in [`docs/HIG-AUDIT.md`](docs/HIG-AUDIT.md).
 | Path | What |
 |---|---|
 | `ha-config/` | Home Assistant config: `configuration.yaml`, `packages/`, `dashboards/panel.yaml`, `themes/`, `custom_components/panel_spotify`, `www/panel/panel.js` |
-| `device/` | Scripts installed on the tablet: chroot helper, HA supervisor, Bluetooth guard, root bridge, key handlers, Fully prefs, the `panel-powerkey` Magisk module |
+| `device/` | Scripts installed on the tablet: chroot helper, HA supervisor, Bluetooth guard, root bridge, key handlers, Fully prefs, the `panel-powerkey` Magisk module, the Matter Hub (Alexa bridge, see `docs/ALEXA.md`) |
 | `tools/` | Mac-side helpers: `adb-target`, `panel-ip`, `ha` (REST), `chroot-py`, `deploy-config` |
 | `debloat/` | Package removal list, results and `restore.sh` |
 | `docs/` | HIG audit, research notes, demo GIFs |
