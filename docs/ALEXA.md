@@ -64,3 +64,4 @@ Then rename or group in the Alexa app if wanted.
 - Bluetooth sockets panic this kernel, so the bridge runs under `bt-guard` like hass; a bridge never needs BLE (pairing is over Wi-Fi).
 - The AC and fan states are assumed (IR has no feedback), so Alexa shows what the panel last sent or what the IR receiver heard from the real remote.
 - The AC has no room temperature sensor, so Alexa shows no current temperature.
+- Verified 2026-12-10: control works while the panel shows its screen saver, and after a tablet reboot the bridge is back about 1.5 minutes after the reboot, with Alexa re-subscribing by itself (no re-pairing).
