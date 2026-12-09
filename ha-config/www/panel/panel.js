@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.25.9";
+const PANEL_VERSION = "4.25.10";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2961,10 +2961,12 @@ class PanelMediaCard extends PanelBase {
          and the trio floated in a ~120 px band with the biggest gap at the bottom. Now the block is fixed rhythm (art 16 title, 18 progress, 22 trio)
          and the spare height is split above the art and below the trio (auto margins), so the art comes down and the trio stops floating. */
       .glass.cmp:not(.flipped):not(.rest) .top { margin-top: auto; padding-top: 16px; gap: 16px; }
-      .glass.cmp:not(.flipped):not(.rest) .prog { margin-top: 18px; }
-      .glass.cmp:not(.flipped):not(.rest) .ctl { flex:none; margin: 22px 0 auto; }
+      .glass.cmp:not(.flipped):not(.rest) .prog { margin-top: 16px; }
+      /* v4.25.10: the trio's 64 px boxes already add ~10 px of air above the glyphs, so a 22 px margin read as a ~42 px hole under the times;
+         6 px makes the times-to-glyph gap match the title-to-progress gap, and the height it frees goes to the art */
+      .glass.cmp:not(.flipped):not(.rest) .ctl { flex:none; margin: 6px 0 auto; }
       /* v4.25.3: the v4.25 Bedroom row made this card ~80 px shorter, which pushed the trio off the bottom; a smaller art keeps it on the front */
-      .glass.cmp:not(.flipped):not(.rest) .art { width: 184px; height: 184px; }
+      .glass.cmp:not(.flipped):not(.rest) .art { width: 216px; height: 216px; }
       .glass.cmp.flipped.rest .top { display:none; }
       .glass.rest .meta { opacity:.75; }
       .glass.rest .vol > ha-icon, .glass.rest .vol .sld { visibility:hidden; }
@@ -3084,7 +3086,7 @@ class PanelMediaCard extends PanelBase {
   _showProg(d, p) {
     const $ = (s) => this._root.querySelector(s);
     $(".prog .fl").style.transform = `scaleX(${d && p != null ? clamp(p / d, 0, 1) : 0})`;
-    const c = this._fmt(p), du = d ? `-${this._fmt(d - (p || 0))}` : "–:––";
+    const c = this._fmt(p), du = d ? `\u2212${this._fmt(d - (p || 0))}` : "–:––";
     if ($(".cur").textContent !== c) $(".cur").textContent = c;
     if ($(".dur").textContent !== du) $(".dur").textContent = du;
     const sl = $(".prog .sld"); sl.setAttribute("aria-valuemin", "0"); sl.setAttribute("aria-valuemax", String(Math.round(d || 0))); sl.setAttribute("aria-valuenow", String(Math.round(p || 0)));
