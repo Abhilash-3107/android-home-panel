@@ -33,7 +33,7 @@
  * Motion: springs defined by duration + bounce (WWDC23), compiled to CSS linear(); transitions only (interruptible);
  * only transform/opacity animate; cards update in place. prefers-reduced-motion → crossfades.
  */
-const PANEL_VERSION = "4.25.12";
+const PANEL_VERSION = "4.25.13";
 
 /* ---------- springs: duration + bounce -> CSS linear() (mass 1, k=(2π/d)², ζ=1-bounce) ---------- */
 function spring(d, bounce) {
@@ -2394,7 +2394,7 @@ class PanelForecastCard extends PanelBase {
   _build() {
     const nd = this._config.days || 3, aq = !!this._config.aqi;
     this._root.innerHTML = `<style>${HOST}${GLASS}${NOWDOT_CSS}
-      .glass { height:100%; padding: 22px 24px 20px; display:flex; flex-direction:column; cursor:pointer; }
+      .glass { height:100%; padding: 20px 24px; display:flex; flex-direction:column; cursor:pointer; } /* v4.25.13: 20 like Now Playing, so the two captions share a top inset */
       .now { display:flex; justify-content:space-between; align-items:flex-start; padding-bottom: 16px; border-bottom: 1px solid var(--glass-line, rgba(255,255,255,.16)); }
       .loc { font-size: 17px; font-weight: 600; display:flex; align-items:center; gap: 4px; }
       .loc ha-icon { --mdc-icon-size: 15px; color: var(--muted); }
@@ -2508,14 +2508,14 @@ class PanelForecastCard extends PanelBase {
 
 /* ---------- lights section: "Lights · N On" label + lamp tiles (tap = toggle, drag = brightness, hold = controls). Scenes are in Settings (v4.22.3) ----------
    v4.24: `title` (Bedroom) and `climate` (the IR AC + fan tiles: tap = on/off, hold = their sheet); with more than 2 tiles they are small squares in one row. */
-/* v4.25 Bedroom row (design Main2 / TileStates): header with the on-count; four 196 px tiles */
+/* v4.25 Bedroom row (design Main2 / TileStates): header with the on-count; four 172 px tiles (v4.25.13: 196 -> 172, the 24 px went to Now Playing) */
 const BT_CSS = `
   .wrap { height:100%; display:flex; flex-direction:column; gap: 12px; }
   .hd { display:flex; align-items:center; justify-content:space-between; height: 44px; }
-  .hd .l { display:flex; align-items:baseline; gap: 10px; padding-left: 6px; }
+  .hd .l { display:flex; align-items:baseline; gap: 10px; padding-left: 14px; } /* v4.25.13: on the tiles' 14 px content line */
   .hd .t { font-size: 22px; font-weight: 600; letter-spacing: -.3px; } .hd .s { font-size: 17px; font-weight: 500; }
   .grid { flex: 0 0 auto; display:grid; gap: 12px; }
-  .bt { height: 196px; padding: 14px; border-radius: 24px; display:flex; flex-direction:column; justify-content:space-between; cursor:pointer; touch-action: manipulation;
+  .bt { height: 172px; padding: 14px; border-radius: 24px; display:flex; flex-direction:column; justify-content:space-between; cursor:pointer; touch-action: manipulation;
         background: var(--bt-off, rgba(255,255,255,.06)); box-shadow: inset 0 0 0 1px var(--bt-off-ring, rgba(255,255,255,.1)); transition: background-color .25s var(--ease-out), box-shadow .25s var(--ease-out), transform var(--dur-snappy) var(--spring-snappy); }
   .bt.light { touch-action: none; }
   .bt.on { background: var(--bt-on, rgba(255,255,255,.22)); box-shadow: inset 0 0 0 1px var(--bt-on-ring, rgba(255,255,255,.34)); }
@@ -2971,9 +2971,11 @@ class PanelMediaCard extends PanelBase {
       .glass.cmp:not(.flipped):not(.rest) .prog { margin-top: 16px; }
       /* v4.25.10: the trio's 64 px boxes already add ~10 px of air above the glyphs, so a 22 px margin read as a ~42 px hole under the times;
          6 px makes the times-to-glyph gap match the title-to-progress gap, and the height it frees goes to the art */
-      .glass.cmp:not(.flipped):not(.rest) .ctl { flex:none; margin: 6px 0 auto; }
+      .glass.cmp:not(.flipped):not(.rest) .ctl { flex:none; margin: 2px 0 auto; }
+      /* v4.25.13: the trio's 64 px box hides ~17 px of air under the glyphs, so 8 px of padding gives an optical bottom inset of ~24, like the sides */
+      .glass.cmp:not(.flipped):not(.rest) { padding-bottom: 8px; }
       /* v4.25.3: the v4.25 Bedroom row made this card ~80 px shorter, which pushed the trio off the bottom; a smaller art keeps it on the front */
-      .glass.cmp:not(.flipped):not(.rest) .art { width: 216px; height: 216px; }
+      .glass.cmp:not(.flipped):not(.rest) .art { width: 248px; height: 248px; }
       .glass.cmp.flipped.rest .top { display:none; }
       .glass.rest .meta { opacity:.75; }
       .glass.rest .vol > ha-icon, .glass.rest .vol .sld { visibility:hidden; }
